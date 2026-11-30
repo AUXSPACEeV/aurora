@@ -17,12 +17,14 @@
  * @ingroup lib_state
  * @{
  *
- * @brief Carry the active flight state across a watchdog reset.
+ * @brief Keep the vehicle armed across a watchdog reset on the pad.
  *
- * A wedged flight computer that reboots into @c SM_IDLE has silently
- * disarmed itself mid-flight.
- * This module keeps the live state in RTC slow
- * memory so the machine can pick up where it left off.
+ * Without this, a watchdog reset on the pad silently disarms the vehicle.
+ * This module keeps the state in RTC slow memory, so that a vehicle that was
+ * armed on the pad stays armed.
+ *
+ * A flight is deliberately never resumed. After a reset in flight, or after
+ * the landing, the machine starts in @c SM_IDLE.
  *
  * The record lives in @c .rtc_noinit, which the linker marks NOLOAD and the
  * startup code does not clear, so it survives the warm reset a watchdog
@@ -43,7 +45,11 @@
 #define SM_RETAIN_BLOB_SIZE 256
 
 /**
- * @brief Persist @p state so a watchdog reset can resume from it.
+ * @brief Persist @p state, so that the next boot knows where the reset hit.
+ *
+ * Has to be called for the states in flight as well, or the record would
+ * still say that the vehicle is armed on the pad. @c SM_ERROR is stored as
+ * @c SM_IDLE, so that neither the error nor the state before it is resumed.
  *
  * Called from the state core on every transition.  Writing to RTC RAM is a
  * handful of stores, so this is cheap enough for the transition path and
@@ -54,22 +60,25 @@
 void sm_retain_save(enum sm_state state);
 
 /**
- * @brief Recover the flight state latched before a watchdog reset.
+ * @brief Recover a vehicle that was armed on the pad before a watchdog reset.
  *
  * Succeeds only when all of the following apply:
  *   - the reset cause latched at boot includes @c RESET_WATCHDOG,
  *   - the record carries the expected magic, version and payload size,
  *   - the CRC matches,
  *   - the record was written by the same state machine backend, and
- *   - the retained state is one a flight can actually be interrupted in
- *     (not @c SM_IDLE, which means nothing was in progress).
+ *   - the vehicle was still on the pad (see sm_on_pad()), but not in
+ *     @c SM_IDLE, which means nothing was in progress.
+ *
+ * A record from any other state is discarded.
  *
  * @param out Receives the state to resume.  Untouched on failure.
  *
  * @retval 0 on success.
  * @retval -ENOTSUP if the reset was not caused by the watchdog.
  * @retval -ENOENT if no valid record is present.
- * @retval -EINVAL if the record is stale, corrupt or from another backend.
+ * @retval -EINVAL if the record is from another backend, or @c SM_IDLE.
+ * @retval -EPERM if the vehicle was not on the pad.
  */
 int sm_retain_restore(enum sm_state *out);
 
@@ -93,7 +102,7 @@ void sm_retain_invalidate(void);
 uint16_t sm_retain_recovery_count(void);
 
 /**
- * @brief Whether this boot resumed a flight.
+ * @brief Whether this boot restored a vehicle that was armed on the pad.
  *
  * Lets the application restore anything that lives outside the state
  * machine, most importantly the attitude calibration.
@@ -107,7 +116,7 @@ bool sm_retain_recovered(void);
  *
  * Used for the attitude calibration.
  * Losing it across a reset is not a cosmetic problem: calibration only runs in
- * @c SM_IDLE, so a machine that resumes into a flight state would never
+ * @c SM_IDLE, so a machine that is restored to @c SM_ARMED would never
  * recalibrate.
  * Orientation would integrate from a zero reference (reading horizontal, which
  * disarms on the elevation gate) and vertical acceleration would stay pinned

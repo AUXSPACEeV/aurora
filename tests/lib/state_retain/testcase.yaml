@@ -1,0 +1,17 @@
+common:
+  integration_platforms:
+    - native_sim/native/64
+  platform_allow:
+    - native_sim/native/64
+  tags: test_state_retain
+tests:
+  aurora.lib.state_retain.power:
+    extra_configs:
+      - CONFIG_AURORA_STATE_MACHINE_ARM_POWER=y
+  aurora.lib.state_retain.rbf:
+    extra_configs:
+      - CONFIG_AURORA_STATE_MACHINE_RBF=y
+  aurora.lib.state_retain.power_on_reset:
+    extra_configs:
+      - CONFIG_AURORA_STATE_MACHINE_ARM_POWER=y
+    extra_args: EXTRA_CFLAGS=-DTEST_POWER_ON_RESET

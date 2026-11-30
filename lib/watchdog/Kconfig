@@ -22,8 +22,9 @@ config AURORA_WATCHDOG
 	  stopped kernel clock stops the supervisor too.  The hardware
 	  watchdog behind it has its own clock.
 
-	  Pair with AURORA_STATE_MACHINE_RETAIN so the reset resumes the
-	  flight instead of rebooting into a disarmed vehicle.
+	  Pair with AURORA_STATE_MACHINE_RETAIN so that a vehicle armed on
+	  the pad stays armed.  A reset in flight always ends in IDLE, and
+	  no parachute is deployed from then on.
 
 if AURORA_WATCHDOG
 

@@ -201,18 +201,48 @@ Thresholds can only be changed in `IDLE`. Swapping one mid-flight would
 compare fresh limits against timers already started under the old ones, so
 `sm_set_thresholds()` returns `-EBUSY` outside `IDLE`.
 
-## Flight State Recovery
+(pad-recovery)=
+## Recovery After a Watchdog Reset
 
-With `CONFIG_AURORA_STATE_MACHINE_RETAIN`, the active flight state survives a
-watchdog reset. Without it, a board that reboots mid-flight comes back in
-`IDLE`, which is a silently disarmed vehicle.
+With `CONFIG_AURORA_STATE_MACHINE_RETAIN`, a vehicle that was **armed on the
+pad** stays armed after a watchdog reset. Without it, the board always starts
+in `IDLE`. µMeter would then stay disarmed until its RBF input sees a new edge.
+
+(reset-in-flight)=
+### A reset in flight
 
 ```{danger}
-**Restoring the state does not mean that the parachutes will deploy
-correctly.** Recovery currently does not restore everything the rest of the
-flight depends on. Do not rely on it for a safe recovery, and read the
-{ref}`known issues <recovery-known-issues>` first.
+**A flight is never resumed.** After a watchdog reset in flight, the board
+starts in `IDLE`. From then on, **it deploys no parachute** and does not
+continue the flight log. The same is true for any other reset in flight.
 ```
+
+This is a deliberate decision. A reset loses the ground reference, the filter,
+the timers and the armed pyro channels. Acting on wrong values could fire a
+charge at the wrong altitude, or next to people after a landing that was not
+detected. On a low flight, there would also be hardly any time left after the
+reset.
+
+**A reset in flight must therefore not happen in the first place.** Build and
+test the boards accordingly, and do not count on the watchdog to save a flight.
+
+- The landed song is not played after such a reset, and a reset in `LANDED`
+  stops it.
+- The pyro outputs are off in `IDLE`, but **a capacitor can still be charged
+  and a charge may not have fired**. Treat the rocket as live.
+- `IDLE` does not mean that the board stays disarmed. With AUX-Core and
+  `sensor_board_v2`, it can enter `ARMED` again as soon as it is upright and
+  still. µMeter first needs a new edge on its {ref}`RBF input <rbf>`, but a
+  loose contact can cause one as well.
+
+```{warning}
+**A liftoff only counts once `BOOST` has been detected.** A watchdog reset
+between the real liftoff and `BOOST` restores `ARMED` **in the air** and arms
+the pyro channels. Altitude then starts near 0 m, so the liftoff may never be
+detected, and **the rocket can land with armed pyros**.
+```
+
+### How it works
 
 The record lives in RTC slow memory (`.rtc_noinit`), which the linker marks
 NOLOAD and the startup code does not clear, so it survives the warm reset a
@@ -220,15 +250,18 @@ NOLOAD and the startup code does not clear, so it survives the warm reset a
 through `sm_transition()`, which is the only sanctioned way to change state
 and therefore the one place the record cannot drift out of sync.
 
+The states in flight are saved too, even though they are never restored.
+Otherwise, the record would still say `ARMED`, and a reset in flight would arm
+the pyros in the air. `ERROR` is saved as `IDLE`: an error in `ARMED` disarms
+the pyros, and a reset must not arm them again while someone may be on the way
+to the rocket.
+
 ### Why not flash
 
 Flash would also survive losing power, but the state machine writes on
-*every* transition, and the transitions that matter most (`APOGEE`, `MAIN`,
-`REDUNDANT`) are exactly the ones that must not stall. A page erase blocks
-for milliseconds with interrupts locked and contends with the flight
-recorder already writing that device. The write that matters is the one
-issued while the system is already misbehaving, which is the worst possible
-moment to start erasing pages.
+*every* transition, including those in flight, which must not stall. A page
+erase blocks for milliseconds with interrupts locked and contends with the
+flight recorder already writing that device.
 
 RTC memory costs a few stores, has no wear and needs no erase. The trade-off
 is that it does **not** survive a power cycle or a brownout — see
@@ -244,104 +277,39 @@ All of the following must hold, or the machine starts in `IDLE`:
 - the CRC matches,
 - it was written by the same state-machine backend (`sm_type`), so swapping
   implementations cannot resurrect a state ID that now means something else,
-- the retained state is not `IDLE`, and
+- **the vehicle was still on the pad** and not in `IDLE`, which leaves only
+  `ARMED`, and
 - in RBF mode, the {ref}`RBF interlock <rbf>` reads *removed* when re-sampled.
 
 A power-up, a reset button or a debugger attach therefore always lands in
 `IDLE`. That is deliberate: the operator needs a reliable way to reach a
-known-safe state, and holding reset must not resurrect a live flight.
+known-safe state.
 
 ### The interlock has to be re-sampled
 
 `sm_rbf_init()` leaves the vehicle reported *safe* at boot and waits for an
 edge, so that forgetting to install the plug cannot arm the machine. That is
-right for a cold boot and wrong here: in flight the plug was pulled long
-before the reset, no further edge is coming, and the machine would disarm
-itself on its first update — undoing the recovery a few milliseconds after
-making it.
+right for a cold boot and wrong here: the plug was pulled before the reset,
+no further edge is coming, and the machine would disarm itself on its first
+update — undoing the recovery a few milliseconds after making it.
 
 The recovery path therefore calls `sm_rbf_resync()` to adopt the pin's
-present level, but only once it knows the reset came from the watchdog and a
-valid in-flight record exists. Under those conditions the vehicle was
-demonstrably armed already, which makes the pin the authority rather than a
-guess. A plug that is still installed still reads safe, so resetting on the
+present level, but only once it knows that the reset came from the watchdog
+and that the vehicle was armed on the pad. Under those conditions the vehicle
+was demonstrably armed already, which makes the pin the authority rather than
+a guess. A plug that is still installed still reads safe, so resetting on the
 pad still disarms.
 
 ### Attitude calibration comes back too
 
 Calibration only runs while the machine is in `IDLE` (see the
 {doc}`sensor board <../applications/sensor_board>` IMU handling), so a board
-that resumes into a flight state can never redo it. Losing it is not
-cosmetic: vertical acceleration would stay pinned at zero, leaving boost and
-apogee detection blind, and orientation would integrate from a zero reference
-— reading horizontal, which trips the elevation gate and disarms within
-`N_OI` samples.
+that is restored to `ARMED` cannot redo it. Without it, vertical acceleration
+would stay at zero for the whole flight, which affects apogee detection.
 
-The calibration is therefore snapshotted into the same record the moment it
-completes, while the vehicle is stationary and the result is known good, and
-handed back on recovery. The biases were measured on the pad and do not
-change across a reset, and there is no opportunity to measure them again
-mid-flight.
-
-If the reset landed before calibration ever finished there is nothing to
-restore. The flight continues, but degraded, and says so in the log.
-
-### Flight timers
-
-Timers are not retained, because there is no way to know how long the board
-was absent. The timers for `APOGEE`, `MAIN` and `REDUNDANT` only start on the
-normal transition into that state. Recovery skips that transition, so the
-timer of the recovered state **never starts**. Timers of later states start
-normally. See the known issues below for what this means.
-
-(recovery-known-issues)=
-### Known issues
-
-These issues are **not fixed yet**. They affect boards that use both
-`CONFIG_AURORA_STATE_MACHINE_RETAIN` and `CONFIG_PYRO`, which currently means
-µMeter. AUX-Core also uses recovery, but its current configuration has no
-pyros. Issues 2 and 3 affect its flight states as well.
-
-1. **The pyro channels are not re-armed.** A reset clears the armed flags of
-   the pyro driver and turns its outputs off. `sensor_board` only arms the
-   channels when it enters `ARMED`, so recovering into a later state leaves
-   them unarmed. The driver then rejects the next trigger with `-EACCES`, and
-   the application logs the error without trying again.
-2. **The timer of the recovered state never starts.** A flight recovered in
-   `MAIN` stays there and never reaches `REDUNDANT` or `LANDED`. In `APOGEE`
-   and `REDUNDANT`, only the timeout to `ERROR` is lost. The normal
-   transitions out of these states still work.
-3. **The ground reference is lost.** The barometer uses the first sample after
-   boot as its ground reference. After a reset in the air, altitude therefore
-   restarts near 0 m at the current height. With the default thresholds, a
-   flight recovered in `APOGEE` goes to `MAIN` on its first update, no matter
-   how high it is. A flight recovered earlier can also reach `MAIN` too high.
-   The Kalman filter starts again from zero altitude and velocity as well,
-   which can affect apogee detection.
-
-For µMeter, this has the following effect on the pyro channels:
-
-| Recovered in | Drogue (channel 0) | Main (channel 1) |
-| --- | --- | --- |
-| `ARMED` | Armed again. | Armed again. |
-| `BOOST`, `BURNOUT` | **Does not fire:** the trigger at `APOGEE` is rejected. | Starts charging at `APOGEE`. It may be triggered too early, and before the capacitor is charged. |
-| `APOGEE` | **Does not fire:** the trigger is rejected. | Starts charging, then is triggered almost immediately, probably before the capacitor is charged. |
-| `MAIN` | Not triggered again. | **Does not fire:** the first trigger is rejected. The channel is then charged, but `REDUNDANT` is never reached. |
-| `REDUNDANT` | Not triggered again. | **Does not fire:** the trigger is rejected. |
-
-The table assumes that the sensors work again after the reset and that the
-flight reaches the listed states. It only describes what happens after the
-reset: a charge that fired before it has already been used.
-
-On µMeter, "charging" also arms channel 1, because the board has no
-`cap-gpios`. Both channels share one arm output. **Channel 1 can therefore
-still be armed and charged after landing, including after a recovery in
-`MAIN`.**
-
-A fix has to decide whether a recovered flight may arm its channels again on
-its own, and how to make sure the capacitor is charged before it is triggered.
-Until it has been fixed and tested without live charges, do not treat recovery
-as protection against a failed deployment.
+The calibration is therefore saved in the same record as soon as it completes,
+and handed back on recovery. If it is missing, the board logs an error and
+stays armed without it.
 
 ### Reading the audit log
 
@@ -352,8 +320,13 @@ transition   IDLE   ARMED
 event        ARMED  recovered after watchdog reset
 ```
 
-A refusal leaves `recovery refused: interlock safe` instead. If you see the
-resume followed by an `ARMED -> IDLE` transition with **no event between
+A refusal leaves one of these events instead:
+
+- `recovery refused: not on the pad`: the reset happened after `BOOST` was
+  detected, or in `LANDED`.
+- `recovery refused: interlock safe`: the RBF input reads safe.
+
+If you see the resume followed by an `ARMED -> IDLE` transition with **no event between
 them**, that is the disarm check in the backend, not the orientation gate —
 the orientation path logs `orientation below threshold` and the log-offline
 path logs `arm aborted: flight log offline`, so an eventless transition

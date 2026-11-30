@@ -1,0 +1,19 @@
+/*
+ * Copyright (c) 2026 Auxspace e.V.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	chosen {
+		auxspace,rbf = &rbf_in;
+	};
+
+	buttons {
+		compatible = "gpio-keys";
+
+		rbf_in: rbf_in {
+			gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>;
+			label = "RBF pin";
+		};
+	};
+};

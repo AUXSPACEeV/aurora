@@ -31,6 +31,7 @@
 #include <zephyr/drivers/hwinfo.h>
 
 #include <aurora/lib/state/retain.h>
+#include "state_internal.h"
 
 LOG_MODULE_DECLARE(state_machine, CONFIG_STATE_MACHINE_LOG_LEVEL);
 
@@ -113,18 +114,12 @@ SYS_INIT(sm_retain_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 void sm_retain_save(enum sm_state state)
 {
 	if (state == SM_ERROR) {
-		/* SM_ERROR is a latched fault, not a phase of flight, and the
-		 * core saves on every transition including this one.  Resuming
-		 * into it puts the board straight back into the error it just
-		 * reset out of -- observed as a boot that goes IDLE -> ERROR
-		 * before any input has been read, needing a disarm to clear.
-		 *
-		 * Leaving the previous state in the record is also the more
-		 * useful behaviour: a pre-flight error leaves SM_IDLE there,
-		 * which restore already refuses, and an in-flight abort
-		 * recovers to IDLE through the error handler and saves that.
+		/* A latched fault must not be resumed, and neither must the
+		 * state before it: ARMED -> ERROR disarms the pyros, and
+		 * restoring SM_ARMED would arm them again while somebody may
+		 * be on the way to check the error.
 		 */
-		return;
+		state = SM_IDLE;
 	}
 
 	retain_rec.magic = SM_RETAIN_MAGIC;
@@ -222,20 +217,30 @@ int sm_retain_restore(enum sm_state *out)
 		return -EINVAL;
 	}
 
-	/* SM_IDLE means nothing was in progress; SM_ERROR is a latched fault
-	 * that must not be re-entered on boot.  sm_retain_save() already
-	 * declines to persist SM_ERROR -- this also covers a record written
-	 * by an older build that did.
-	 */
-	if ((enum sm_state)retain_rec.state == SM_IDLE ||
-	    (enum sm_state)retain_rec.state == SM_ERROR) {
+	const enum sm_state state = (enum sm_state)retain_rec.state;
+
+	/* Nothing was in progress. */
+	if (state == SM_IDLE) {
 		return -EINVAL;
+	}
+
+	/* A flight cannot be resumed safely: the ground reference, the filter,
+	 * the timers and the pyro channels are all lost.  Every state is still
+	 * saved in flight, because the record would otherwise keep saying
+	 * SM_ARMED, and the pyros would be armed in the air.
+	 */
+	if (!sm_backend_state_on_pad(state)) {
+		LOG_WRN("watchdog reset in %s, not on the pad; staying in IDLE",
+			sm_state_str(state));
+		sm_event("recovery refused: not on the pad");
+		sm_retain_invalidate();
+		return -EPERM;
 	}
 
 	retain_rec.recoveries++;
 	retain_rec.crc = record_crc(&retain_rec);
 
-	*out = (enum sm_state)retain_rec.state;
+	*out = state;
 	recovered_this_boot = true;
 
 	return 0;

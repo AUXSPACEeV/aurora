@@ -461,7 +461,13 @@ bool sm_inflight(void)
 /* sm_on_pad - see state.h */
 bool sm_on_pad(void)
 {
-	switch (sm_get_state()) {
+	return sm_backend_state_on_pad(sm_get_state());
+}
+
+/* sm_backend_state_on_pad – see state_internal.h */
+bool sm_backend_state_on_pad(enum sm_state state)
+{
+	switch (state) {
 	case SM_IDLE:
 	case SM_ARMED:
 		return true;

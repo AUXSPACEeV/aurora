@@ -88,7 +88,7 @@ config DATA_LOGGER_BIN_BACKEND_FS
 	  the partition table.
 
 	  One file per boot session: re-arming appends to the file the
-	  session is already writing, and so does a flight resumed after a
+	  session is already writing, and so does arming again after a
 	  watchdog or fatal-error reset, while a power-on, reset pin,
 	  brownout or debugger reset starts the next <name>_N.bin.  A file
 	  left ending mid-frame by a reset is truncated back to the last

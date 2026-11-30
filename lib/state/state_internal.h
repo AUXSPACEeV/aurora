@@ -114,8 +114,8 @@ bool sm_rbf_armed(void);
  * machine.
  * On cold boot this works, but a WDT recovery fails here.
  *
- * Only the flight-recovery path may call this, and only once it knows the
- * reset came from the watchdog and a valid in-flight record exists.
+ * Only the recovery path may call this, and only once it knows that the
+ * reset came from the watchdog and that the vehicle was armed on the pad.
  *
  * @retval 0 on success.
  * @retval -errno as reported by the GPIO driver.
@@ -152,6 +152,15 @@ void sm_backend_deinit(void);
  * Called by the common error path when recovering to @c SM_IDLE.
  */
 void sm_backend_stop_timers(void);
+
+/**
+ * @brief Whether the vehicle is still on the pad in @p state.
+ *
+ * Same as @ref sm_on_pad, but for any state.
+ *
+ * @param state State to check.
+ */
+bool sm_backend_state_on_pad(enum sm_state state);
 
 /**
  * @brief Evaluate @p in against the flight logic and drive transitions.

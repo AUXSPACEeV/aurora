@@ -8,12 +8,13 @@ vehicle in the air nobody can.
 
 This subsystem resets the board when the kernel stops running.
 It is enabled with `CONFIG_AURORA_WATCHDOG` and pairs with
-{doc}`flight state recovery <state>` so the reset resumes the flight state
-rather than rebooting into `IDLE`.
+{ref}`recovery after a watchdog reset <pad-recovery>`, so that a vehicle
+that was armed on the pad stays armed.
 
 ```{danger}
-A recovered flight may **not** deploy its parachutes correctly. See the
-{ref}`known issues of flight state recovery <recovery-known-issues>`.
+**The watchdog cannot save a flight.** After a reset in flight, the board
+starts in `IDLE` and deploys no parachute. See
+{ref}`A reset in flight <reset-in-flight>`.
 ```
 
 ## What it supervises
@@ -132,9 +133,9 @@ dead.
 
 The reset cause is readable through `hwinfo` and is reported as
 `RESET_WATCHDOG` on the next boot.
-The {doc}`state machine <state>` uses exactly that to decide whether to
-resume the flight it was in, so the two subsystems are normally enabled
-together.
+The {doc}`state machine <state>` uses exactly that to decide whether a vehicle
+that was armed on the pad may stay armed, so the two subsystems are normally
+enabled together.
 
 :::{warning}
 `CONFIG_TASK_WDT_HW_FALLBACK_PAUSE_HALTED_BY_DBG` defaults to `y`, which

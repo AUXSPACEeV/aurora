@@ -220,8 +220,8 @@ only be done when the board is disconnected from the battery.
 - **No landed song after recovery.** `sensor_board_v2` never plays one. On the
   other boards, either the battery is empty, the landing was not detected
   (e.g. it is still drifting under canopy in a tree), or a watchdog reset
-  interrupted the flight (see the
-  {ref}`known issues <recovery-known-issues>`). A full µSD card is not the
+  interrupted the flight or the song (see
+  {ref}`A reset in flight <reset-in-flight>`). A full µSD card is not the
   reason: from ``BOOST`` on, the state machine ignores logging failures. **No
   song does not mean that the rocket is safe.**
 - **LED stays solid ON without blinking.** That's the ERROR pattern, not a

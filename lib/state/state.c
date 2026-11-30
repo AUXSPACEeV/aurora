@@ -206,17 +206,11 @@ void sm_init(const struct sm_thresholds *cfg,
 			}
 #endif /* CONFIG_AURORA_STATE_MACHINE_RBF */
 
-			LOG_WRN("watchdog reset during flight: resuming in %s "
+			LOG_WRN("watchdog reset on the pad: resuming in %s "
 				"(recovery %u)",
 				sm_state_str(resumed),
 				(unsigned int)sm_retain_recovery_count());
 
-			/* Timers restart from zero.  There is no way to know how
-			 * long the board was absent, so the flight-phase timeouts
-			 * are necessarily generous after a recovery rather than
-			 * wrong in the unsafe direction.
-			 * TODO: Fix this with future versions using RTCs
-			 */
 			sm_transition(resumed);
 			sm_event("recovered after watchdog reset");
 		}

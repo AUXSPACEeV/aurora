@@ -105,11 +105,12 @@ cannot disarm itself.
 `AUX_DATA_ARM` is an *output* under this scheme: it is how AUX-Core tells the
 rest of the stack that it considers itself armed, not how it is told to arm.
 
-Flight recovery needs no extra interlock check here: a power cycle latches
-`RESET_POR`, which the retain module refuses, so cutting power brings the
-board up in `SM_IDLE` as the disarm requires. Note that this makes the reset
-cause the *only* interlock in this mode - there is no RBF pin left to
-re-sample before resuming a flight.
+After a watchdog reset, only a vehicle that was armed on the pad is restored
+(see {ref}`Recovery After a Watchdog Reset <pad-recovery>`). This needs no
+extra interlock check here: a power cycle latches `RESET_POR`, which the retain
+module refuses, so cutting power brings the board up in `SM_IDLE` as the disarm
+requires. Note that there is no RBF pin to re-sample before `SM_ARMED` is
+restored.
 
 The top and bottom connectors' UART and I2C pins are bridged by the 0 Ω
 links R1/R3 (UART) and R5/R7 (I2C). The devicetree describes the I2C bridge

@@ -208,8 +208,9 @@ a conversion:
 
 Each boot session uses one file:
 
-- Arming again appends to the same file. So does a flight that continues
-  after a watchdog or fatal-error reset.
+- Arming again appends to the same file, also after a watchdog or fatal-error
+  reset. A flight that was interrupted by a reset is **not** recorded any
+  further.
 - A power-on, reset pin, brownout or debugger reset starts the next file.
 - A file that ends in the middle of a frame is cut back to its last whole
   frame when it is opened again.

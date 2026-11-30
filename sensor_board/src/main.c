@@ -106,7 +106,7 @@ BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_CHOSEN(auxspace_mag), okay),
 #if defined(CONFIG_IMU)
 /* The save call below discards its return value, so an attitude struct that
  * outgrew the payload would stop being retained without a word -- and the
- * symptom (a recovered flight that cannot see vertical acceleration) would
+ * symptom (a recovered vehicle that cannot see vertical acceleration) would
  * only show up in the air.  Fail the build instead.
  */
 BUILD_ASSERT(sizeof(struct attitude) <= SM_RETAIN_BLOB_SIZE,
@@ -672,16 +672,9 @@ void state_machine_task(void *, void *, void *)
 	 * transitions and therefore still believe the vehicle is IDLE after a
 	 * silent restore.
 	 *
-	 * Deliberately narrower than handle_state_transition(): replaying its
-	 * log lifecycle wholesale would, on a recovery into LANDED, schedule a
-	 * close for a log that was never opened, which is why it was excluded
-	 * outright.  log_resume_flight_after_reset() covers just the airborne
-	 * states, where a fresh log is what the flight needs.
-	 *
-	 * FIXME: handle_pyro() stays excluded, and nothing re-arms the pyro
-	 * channels.  The reset cleared the driver's armed flags, so after a
-	 * recovery past ARMED the next trigger is rejected (-EACCES) and that
-	 * charge does not fire.  See "Known issues" in doc/lib/state.md.
+	 * Only SM_ARMED is ever restored.  handle_pyro() is not needed here: it
+	 * starts out in SM_IDLE, so the first pass of the loop sees the change
+	 * to SM_ARMED and arms the channels.
 	 */
 	if (sm_retain_recovered()) {
 		enum sm_state resumed = sm_get_state();

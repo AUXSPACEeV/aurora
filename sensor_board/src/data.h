@@ -20,22 +20,18 @@ void log_flight_telemetry(void);
 void log_vbat_telemetry(void);
 
 /**
- * @brief Open a flight log for a state restored after a watchdog reset.
+ * @brief Open the flight log again after a watchdog reset on the pad.
  *
  * The recovery path writes the state machine's state directly rather than
  * transitioning into it, so the state machine task never sees the
  * IDLE->ARMED edge that @ref log_handle_flight_lifecycle keys the recorder
- * off.  Without this a recovered flight is armed but records nothing, for
- * its whole duration.
+ * off.  Without this, a restored vehicle is armed but its flight is not
+ * recorded.
  *
- * Replaying the full lifecycle handler instead is not safe: its LANDED
- * branch schedules a close for a log that was never opened.  This covers
- * only the airborne states, where re-opening the recorder is the right
- * answer.  The binary FS backend appends the remainder of the flight to the
- * file the pre-reset part is already in, so the recovered flight reads back
- * as one stream with a gap rather than as two files.
+ * The binary FS backend appends to the file that was open before the reset,
+ * so both parts read back as one stream with a gap.
  *
- * @param state State the machine resumed in.
+ * @param state State that was restored.  Only @c SM_ARMED opens the log.
  */
 void log_resume_flight_after_reset(const enum sm_state state);
 #else
