@@ -18,4 +18,6 @@
 
 &flash0 {
 	reg = <0x10000000 DT_SIZE_M(2)>;
+	/* Maps the partitions to their XIP addresses, which the linker uses. */
+	ranges = <0x0 0x10000000 DT_SIZE_M(2)>;
 };
