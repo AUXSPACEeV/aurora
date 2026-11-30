@@ -18,6 +18,8 @@ For detailed documentation head to
 
 ### Technical Terms (for Student Newcomers)
 
+<details> <summary> <b>Show technical terms</b> </summary>
+
 * `RTOS`: **R**eal-**T**ime **O**perating **S**ystem
 * `µC`: **Mi**cro**C**ontroller (µ - Controller)
 * `MCU`: **M**icro**C**ontroller **U**nit
@@ -31,6 +33,8 @@ for building and containerizing your applications"
 (<https://docs.docker.com/engine/>)
 * `devicetree`: Tree-like configuration for hardware integration
 (<https://docs.kernel.org/devicetree/index.html>)
+
+</details>
 
 ### Introduction
 
@@ -72,9 +76,9 @@ First, create a workspace:
 mkdir zephyr_workspace && cd zephyr_workspace
 ```
 
-Then, install the system dependencies:
+Then, install the system dependencies for your distro:
 
-x86 Debian Linux:
+<details> <summary> <b>Debian/Ubuntu packages (x86)</b> </summary>
 
 ```bash
 sudo apt install --no-install-recommends git cmake ninja-build gperf \
@@ -86,7 +90,9 @@ sudo apt-get install -y --no-install-recommends \
     gcc-multilib g++-multilib
 ```
 
-or if you are on fedora:
+</details>
+
+<details> <summary> <b>Fedora packages</b> </summary>
 
 ```bash
 sudo dnf install -y \
@@ -95,6 +101,8 @@ sudo dnf install -y \
     xz file make gcc gcc-c++ glibc-devel.i686 libstdc++-devel.i686 \
     SDL2-devel file-libs
 ```
+
+</details>
 
 Using a python virtualenv, install west, zephyr's pythondependencies and
 the zephyr sdk with the required toolchains:
@@ -138,7 +146,7 @@ zephyr_workspace
 
 ### Docker
 
-<details> <summary> <b>Step-by-step guide</b> (<i>click</i> to open) </summary>
+<details> <summary> <b>Docker setup guide</b> </summary>
 
 **Build Dependencies**
 
@@ -169,8 +177,11 @@ cd aurora
 After installing docker, all requirements are met to run the setup:
 
 ```bash
-# Open a shell in the development container for the sensor_board_v2/rp2040 board
-./run.sh -b sensor_board_v2/rp2040 shell
+# Open a shell in the development container for the AUX-Core board
+./run.sh -b core65/esp32s3/procpu shell
+
+# Inside the container: add the binary blobs (required for the ESP32-S3)
+west blobs fetch
 ```
 
 **note:** This can take a long time, since the docker container is quite big
@@ -195,7 +206,8 @@ zephyr_workspace
 *zephyr_workspace* is mounted into the container, so changes that you perform
 inside the container will take effect outside and vice-versa.
 
-Run `west update` in *zephyr_workspace/aurora* to update modules.
+Run `west update` in *zephyr_workspace/aurora* to update modules, followed by
+`west blobs fetch` to make sure the binary blobs are still in place.
 
 </details>
 
@@ -211,82 +223,93 @@ If you ran
 in **~/zephyr_workspace** then **\<aurora\>** will be at
 **~/zephyr_workspace/aurora**.
 
-The following commands are examples of how to use west when building an
-application.
-Start the command from the **\<aurora\>** dir:
+The default target is the **AUX-Core** board (`core65`), which is based on an
+ESP32-S3.
+Run the following command from the **\<aurora\>** dir to build the
+`sensor_board` application for it:
 
 ```bash
-# Build the sensor_board application for the AUX-Core-6501 PCB:
 west build -p --sysbuild -b core65/esp32s3/procpu sensor_board
+```
 
-# Another example: build the telemetry app for AUX-Tel-6501
+AUX-Core boots through MCUboot, so `--sysbuild` is required.
+It builds the bootloader and the application together:
+
+| File                                           | Description                      |
+|------------------------------------------------|----------------------------------|
+| `build/mcuboot/zephyr/zephyr.bin`              | MCUboot bootloader               |
+| `build/sensor_board/zephyr/zephyr.signed.bin`  | Application image to be flashed  |
+| `build/sensor_board/zephyr/zephyr.elf`         | Application with debug symbols   |
+
+Other applications and boards are built similarly, e.g. the telemetry
+application `abby` for AUX-Tel:
+
+```bash
 west build -p --sysbuild -b tel65/stm32wle5xx abby
 ```
 
-The output from the build will be at
-**\<aurora\>/build/zephyr/\<APP\>**,
-called `zephyr.uf2` and `zephyr.elf`.
+The application's output is then found in `build/abby/zephyr/`.
+Not every board uses `--sysbuild`, so see [Other Boards](#other-boards) for
+board-specific instructions.
 
 ## :rocket: Deployment
 
-**note:** This chapter shows how to deploy AURORA onto the
-sensor_board_v2 as an example.
-The board uses a Raspberry Pi Pico Series microcontroller as its main
-logic unit.
-
-### West
-
-Deploy the binary to your board by either using `west flash` or the
-Board manufacturers' manual.
-In case of the sensor_board_v2 that would be
-[Raspberry Pi](https://www.raspberrypi.com/documentation/microcontrollers/pico-series.html).
+This chapter shows how to deploy AURORA onto **AUX-Core**.
+Run all commands from the **\<aurora\>** dir after building.
 
 **note:** flashing from inside the docker container is currently
 untested and unimplemented.
 
-### Openocd
+### West
 
-The following is an example on how to flash **AURORA** onto the Pi
-using openocd:
-
-```bash
-# Flash the PI
-sudo openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c "adapter speed 5000" -c "program build/zephyr/zephyr.elf verify reset exit"
-
-# Attach to debug probe
-sudo openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c "adapter speed 5000"
-
-# Connect gdb to openocd
-gdb build/zephyr/zephyr.elf
->target remote localhost:3333
->monitor reset init
-
-# Start debugging!
-```
-
-### Standard USB Interface
-
-The RP2040 and RP2350 come with a backup bootloader, in case the QSPI Flash
-is not responding to the ROM bootloader.
-The `BOOTSEL` switch deasserts the QSPI Chip Select pin and opens up the
-fallback loader, which is a simple USB interface.
-When connecting the PI to your PC in this state, the PI is registered as
-an external drive called `RPI-RP2`, which can load `.uf2` files by simply
-copying these firmware files onto the drive.
-
-Copy the files from your drive to the Pi's filesystem like so, or with
-your file explorer:
+Connect the board via USB-C and run:
 
 ```bash
-# Linux example
-cp build/zephyr/zephyr.uf2 /media/${USER}/RPI-RP2
-
-# MACOS example
-cp build/zephyr/zephyr.uf2 /Volumes/RPI-RP2
+west flash
 ```
 
-The PI should reboot and immediately start running your uploaded
+This flashes MCUboot first and the application second.
+
+### Esptool
+
+If `west flash` does not work, put the board into download mode by holding
+the `BOOT` button while powering it up.
+Then flash both images at once using `esptool`, which is installed by
+`west packages pip --install`:
+
+```bash
+# Replace /dev/ttyACM0 with the serial port of your board
+esptool --chip esp32s3 -p /dev/ttyACM0 -b 921600 write-flash \
+  0x0 build/mcuboot/zephyr/zephyr.bin \
+  0x20000 build/sensor_board/zephyr/zephyr.signed.bin
+```
+
+Afterwards, power-cycle the board without holding `BOOT` to start the
 application.
+
+### Serial Console
+
+The console and shell are available on the same USB-C connection.
+Open them with a serial terminal of your choice, for example:
+
+```bash
+python3 -m serial.tools.miniterm /dev/ttyACM0 115200
+```
+
+### Other Boards
+
+Flashing differs between boards, so follow the linked instructions:
+
+| Board             | Build target                                              | Instructions                                                                        |
+|-------------------|-----------------------------------------------------------|-------------------------------------------------------------------------------------|
+| AUX-Core          | `core65/esp32s3/procpu`                                   | [core65.md](boards/auxspace/AUX-Core/esp32s3/doc/core65.md)                         |
+| AUX-Tel           | `tel65/stm32wle5xx`                                       | [tel65.md](boards/auxspace/AUX-Tel/stm32wl/doc/tel65.md)                            |
+| µMeter            | `micrometer/esp32s3/procpu`, `micrometer@2/esp32s3/procpu` | [micrometer.md](boards/auxspace/micrometer/esp32s3/doc/micrometer.md)              |
+| sensor_board_v2   | `sensor_board_v2/rp2040`, `sensor_board_v2/rp2350a/hazard3` | [sensor_board_v2.md](boards/auxspace/sensor_board_v2/doc/sensor_board_v2.md)      |
+
+**:warning: AUX-Tel:** read its instructions before flashing a new module.
+AUX-Tel is flashed over SWD, and the first flash permanently erases the
+module's factory firmware.
 
 ## :white_check_mark: Testing
 
