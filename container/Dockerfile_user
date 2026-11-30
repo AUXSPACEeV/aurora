@@ -1,0 +1,29 @@
+#
+# Small local layer on top of the development container.
+#
+# run.sh builds it on your computer. It gives the builder user your user ID, so
+# that it can write to the mounted workspace, and adds the entrypoint of this
+# checkout. The SDK can be read by everyone and is not copied.
+#
+
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG PUID
+ARG PGID
+
+USER root
+
+# Not usermod: it would change the owner of the whole SDK and copy it.
+RUN set -e; \
+    if ! getent group "${PGID}" > /dev/null; then \
+        sed -i "s/^builder:x:[0-9]*:/builder:x:${PGID}:/" /etc/group; \
+    fi; \
+    sed -i "s/^builder:x:[0-9]*:[0-9]*:/builder:x:${PUID}:${PGID}:/" /etc/passwd; \
+    find /builder -xdev -name 'zephyr-sdk-*' -prune -o \
+        -exec chown -h "${PUID}:${PGID}" {} +; \
+    chown -R "${PUID}:${PGID}" /opt/venv
+
+COPY entrypoint /sbin/entrypoint
+
+USER builder
