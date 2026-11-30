@@ -61,6 +61,9 @@ dkms.conf
 .venv
 .env
 
+# personal settings of run.sh
+/aurora.env
+
 # build
 /build*
 /twister-out*

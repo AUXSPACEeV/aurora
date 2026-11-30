@@ -3,7 +3,7 @@
 # Zephyr application docker entrypoint
 #
 # Author: Maximilian Stephan @ Auxspace e.V.
-# Copyright (c) 2024 Auxspace e.V.
+# Copyright (c) 2024-2026 Auxspace e.V.
 #
 
 set -e
@@ -12,38 +12,49 @@ set -e
 # Functions                                                                    #
 ################################################################################
 
-function first_boot_actions() {
-  local tmp_dir=$(dirname -- "$FIRST_BOOT_TMP_FLAG")
-
-  if [ "${ZEPHYR_WORKSPACE}" != $(dirname "$AURORA_APPLICATION_DIR") ]; then
-    echo "WARNING: ${ZEPHYR_WORKSPACE} != $(dirname $AURORA_APPLICATION_DIR)"
-  fi
-
-  cd "${ZEPHYR_WORKSPACE}"
-  if [ ! -d "./modules" ]; then
-    west init --local "${AURORA_APPLICATION_DIR}" --mf west.yml
-  fi
-  west update
-  west zephyr-export
-  pip install -r ./zephyr/scripts/requirements.txt
-  source ./zephyr/zephyr-env.sh
-  west packages pip --install
-
-  # Setup tmp_dir if not already done
-  sudo mkdir -p "$tmp_dir"
-  sudo chown -R builder:builder "$tmp_dir"
-
-  # Signalize our success
-  touch "${FIRST_BOOT_TMP_FLAG}"
+# True if all modules of the manifest have been cloned.
+function workspace_is_complete() {
+  west list -f '{name} {sha}' > /dev/null 2>&1
 }
 
-# TODO: Build functions
+function first_boot_actions() {
+  local flag_dir
+
+  echo "INFO: Setting up the container. This is only done once ..."
+
+  cd "${ZEPHYR_WORKSPACE}"
+  if ! west topdir > /dev/null 2>&1; then
+    west init --local "${AURORA_APPLICATION_DIR}" --mf west.yml
+  fi
+
+  # An existing workspace may be used outside of the container as well, so do
+  # not change the versions that are checked out there.
+  if workspace_is_complete; then
+    echo "INFO: The workspace already has all modules. Run 'west update'" \
+      "and 'west blobs fetch' to update them."
+  else
+    west update
+  fi
+
+  # First, because the commands below need some of these packages
+  west packages pip --install
+  west zephyr-export
+
+  # Required for the ESP32. Only downloads missing files.
+  west blobs fetch
+
+  # Signalize our success
+  flag_dir="$(dirname -- "$FIRST_BOOT_TMP_FLAG")"
+  sudo mkdir -p "$flag_dir"
+  sudo chown "$(id -u):$(id -g)" "$flag_dir"
+  touch "${FIRST_BOOT_TMP_FLAG}"
+}
 
 function build_app() {
   echo "INFO: Building \"${ZEPHYR_APPLICATION}\" for ${ZEPHYR_BOARD} ..."
 
   cd "${AURORA_APPLICATION_DIR}"
-  west build --sysbuild -b "${ZEPHYR_BOARD}" "${ZEPHYR_APPLICATION}"
+  west build -p auto --sysbuild -b "${ZEPHYR_BOARD}" "${ZEPHYR_APPLICATION}"
 }
 
 function clean_app() {
@@ -57,36 +68,26 @@ function do_menuconfig() {
   echo "INFO: Building menuconfig for ${ZEPHYR_BOARD} ..."
 
   cd "${AURORA_APPLICATION_DIR}"
-  west build --sysbuild -b ${ZEPHYR_BOARD} ${ZEPHYR_APPLICATION} -t menuconfig
+  west build -p auto --sysbuild -b "${ZEPHYR_BOARD}" "${ZEPHYR_APPLICATION}" \
+    -t menuconfig
 }
 
 ################################################################################
 # Variables                                                                    #
 ################################################################################
 
-COMMAND="/bin/bash"
-declare -a ARGS=()
+declare -a COMMAND=(/bin/bash)
 
 # Flag that shows if everything has already been initialized.
 FIRST_BOOT_TMP_FLAG="/var/auxspace/first_boot"
 
-# Detect if we need to drop privileges (Podman runs as root)
-USE_GOSU=0
+################################################################################
+# Drop privileges                                                              #
+################################################################################
+
+# Everything below has to run as the builder user, including the functions.
 if [ "$(id -u)" = "0" ] && [ -n "${BUILDER_HOME}" ]; then
-  USE_GOSU=1
-fi
-
-################################################################################
-# Run first boot code to setup the environment correctly                       #
-################################################################################
-
-if [ ! -f "$FIRST_BOOT_TMP_FLAG" ]; then
-  first_boot_actions
-
-  # Fix ownership when running as root (Podman)
-  if [ "$USE_GOSU" = "1" ]; then
-    chown -R builder:builder "${BUILDER_HOME}"
-  fi
+  exec gosu builder "$0" "$@"
 fi
 
 ################################################################################
@@ -96,42 +97,64 @@ fi
 while [ $# -gt 0 ]; do
   case $1 in
     -b|--board)
+      if [ -z "$2" ]; then
+        echo "ERROR: Option $1 needs a value." >&2
+        exit 1
+      fi
       declare -x ZEPHYR_BOARD="$2"
       shift 2
       ;;
     build)
-      COMMAND=build_app
+      COMMAND=(build_app)
       shift
       ;;
     clean)
-      COMMAND=clean_app
+      COMMAND=(clean_app)
       shift
       ;;
+    exec)
+      shift
+      if [ $# -eq 0 ]; then
+        echo "ERROR: No command to execute has been given." >&2
+        exit 1
+      fi
+      COMMAND=("$@")
+      break
+      ;;
     menuconfig)
-      COMMAND="do_menuconfig"
+      COMMAND=(do_menuconfig)
       shift
       ;;
     shell)
-      COMMAND="/bin/bash"
+      COMMAND=(/bin/bash)
       shift
       ;;
-    --*)
-      echo "ERROR: No such option: $1"
+    -*)
+      echo "ERROR: No such option: $1" >&2
       exit 1
       ;;
     *)
-      echo "ERROR: No such command: ${1}"
+      echo "ERROR: No such command: ${1}" >&2
       exit 1
       ;;
   esac
 done
 
 ################################################################################
+# Run first boot code to setup the environment correctly                       #
+################################################################################
+
+: "${AURORA_APPLICATION_DIR:?is not set. Use run.sh to start the container.}"
+: "${ZEPHYR_WORKSPACE:?is not set. Use run.sh to start the container.}"
+
+# In a subshell, so that the command starts in the original directory. Prints
+# to stderr, so that only the output of the command is on stdout.
+if [ ! -f "$FIRST_BOOT_TMP_FLAG" ]; then
+  (first_boot_actions) >&2
+fi
+
+################################################################################
 # Run command                                                                  #
 ################################################################################
 
-if [ "$USE_GOSU" = "1" ]; then
-  exec gosu builder $COMMAND ${ARGS[@]}
-fi
-
-$COMMAND ${ARGS[@]}
+"${COMMAND[@]}"

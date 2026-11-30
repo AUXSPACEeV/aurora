@@ -135,39 +135,59 @@ Enhancement suggestions are tracked as [GitHub issues](https://github.com/AUXSPA
 
 ### Your First Code Contribution
 
-Get started by forking the repo and following the [setup guide in the README](https://github.com/AUXSPACEeV/aurora#hammer_and_wrench-setup) or the [Getting Started guide in the documentation](https://aurora.auxspace.de/).
-
-Both a native setup and a Docker-based setup are supported. The Docker path is recommended if you want to avoid installing Zephyr SDK and toolchains system-wide:
+Get started by forking the repo. Then create a workspace, clone your fork into it, and create a branch for your changes. Replace `<YOUR_USERNAME>` with your GitHub username:
 
 ```bash
-mkdir zephyr_workspace && cd zephyr_workspace
-git clone -b main https://github.com/AUXSPACEeV/aurora.git aurora
+mkdir zephyr_workspace
+cd zephyr_workspace
+git clone https://github.com/<YOUR_USERNAME>/aurora
 cd aurora
-./run.sh -b core65/esp32s3/procpu shell
+git switch -c my-change
 ```
 
-Once your environment is set up, build the project with `west` from the `aurora/` directory:
+There are two ways to build and test your changes. Run all commands from the `aurora/` directory. More information can be found in the [setup guide in the README](https://github.com/AUXSPACEeV/aurora#hammer_and_wrench-setup) and the [Getting Started guide in the documentation](https://aurora.auxspace.de/getting_started.html).
+
+**Native:** recommended for regular development and for flashing boards. `install.sh` supports Debian, Ubuntu and Fedora with Python 3.12 or newer, and installs everything that is missing:
 
 ```bash
-# Required for the ESP32-S3 boards
-west blobs fetch
+./install.sh
 
+# Required in every new terminal
+source ../.venv/bin/activate
+
+# Build for AUX-Core
 west build -p --sysbuild -b core65/esp32s3/procpu sensor_board
+
+# Run the test suite to verify that your changes don't break anything
+west twister -T tests -v --inline-logs
 ```
 
-Run the test suite to verify your changes don't break anything:
+**Container:** recommended if you want to avoid installing the Zephyr SDK and its dependencies. It only needs Docker or podman, but cannot flash boards. The first command sets everything up. The image for ARM computers does not include the toolchain for most of the tests:
 
 ```bash
-west twister -T tests -v --inline-logs
+# Build for AUX-Core
+./run.sh build
+
+# Run the test suite to verify that your changes don't break anything
+./run.sh exec west twister -T tests -v --inline-logs
+```
+
+Do not use `sudo` with either script. Run `./run.sh clean` when you switch between native and container builds.
+
+If you change `run.sh`, `install.sh`, or a script in `scripts/` or `container/`, check it with [ShellCheck](https://www.shellcheck.net/):
+
+```bash
+shellcheck -x run.sh install.sh scripts/lib/*.sh container/entrypoint
 ```
 
 ### Improving The Documentation
 
 The documentation lives in the `doc/` directory and is built with [Sphinx](https://www.sphinx-doc.org/) and [Doxygen](https://www.doxygen.nl/). The published result is available at [aurora.auxspace.de](https://aurora.auxspace.de/).
 
-To build the docs locally, install Doxygen and the Python dependencies, then run Doxygen and the Makefile from the `doc/` directory:
+The docs need the Zephyr workspace, so follow the native setup above first. The container does not include Doxygen. Then install Doxygen and the Python dependencies, and run Doxygen and the Makefile from the `doc/` directory:
 
 ```bash
+source ../.venv/bin/activate
 pip install -r doc/requirements.txt
 cd doc
 

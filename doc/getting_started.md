@@ -1,10 +1,57 @@
 # Getting Started
 
-## Prerequisites
+## Setup
 
-In the [AURORA git repository's README](https://github.com/AUXSPACEeV/aurora)
-and the {external+zephyr:ref}`getting_started` guide from `zephyr` is everything
-you need to install first.
+Create a workspace and clone AURORA into it. Zephyr and its modules are
+downloaded to the same workspace, so it should not contain anything else:
+
+```shell
+mkdir zephyr_workspace
+cd zephyr_workspace
+git clone https://github.com/AUXSPACEeV/aurora
+cd aurora
+```
+
+Then choose one of the two ways to build AURORA:
+
+| | Native | Container |
+|---|---|---|
+| **Good for** | Regular development and flashing boards | Building without installing the Zephyr SDK and its dependencies |
+| **Needs** | Debian, Ubuntu or Fedora with Python 3.12 or newer | Docker or podman |
+| **Script** | `install.sh` | `run.sh` |
+
+### Native
+
+```shell
+./install.sh
+```
+
+The script shows what it is going to do and asks for confirmation. Then it
+installs everything that is missing. A new installation downloads several GB
+and needs about 10 GB of disk space. If something goes wrong, just run the
+script again. Do not start it with `sudo`, it asks for your password when it is
+needed.
+
+**Activate the virtual environment in every new terminal** before using `west`:
+
+```shell
+source ../.venv/bin/activate
+```
+
+### Container
+
+There is nothing to install except for Docker or podman. The first `run.sh`
+command that needs the container sets everything up, see
+[Using the container](#using-the-container). This downloads the container image
+(more than 8 GB), Zephyr and its modules. Do not use `sudo` with `run.sh`.
+
+```{seealso}
+The [README](https://github.com/AUXSPACEeV/aurora#hammer_and_wrench-setup)
+describes all options of both scripts, and how to install everything manually,
+e.g. on other distros.
+```
+
+### Workspace
 
 ```{note}
 Tagged builds are published on the
@@ -17,16 +64,33 @@ The directory layout is:
 ```
 zephyr_workspace/
 ├── aurora/          ← this repository
+├── bootloader/
 ├── modules/
+├── .venv/           ← only with the native setup
 ├── .west/
 └── zephyr/
 ```
 
-All `west` commands must be run from the `aurora/` directory.
+All commands below must be run from the `aurora/` directory.
+
+After changing `west.yml`, e.g. with `git pull`, update the modules and the
+binary blobs. The scripts do not change the versions in a workspace that
+already has all modules, unless you tell them to:
+
+```shell
+# Native
+./install.sh --update
+
+# Container
+./run.sh exec west update
+./run.sh exec west blobs fetch
+```
 
 ## Building
 
-Build the primary `sensor_board` application for one of the supported boards:
+Build the primary `sensor_board` application for one of the supported boards.
+These are the commands for the native setup. For the container, see
+[Using the container](#using-the-container).
 
 ```shell
 # AUX-Core, ESP32-S3 (primary target)
@@ -54,21 +118,53 @@ Without `--sysbuild`, the output is in `build/zephyr/`, e.g.
 ### Interactive Kconfig
 
 ```shell
-# Using west
-west build -b \<BOARD\> -t menuconfig \<APPLICATION\>
+# Native
+west build -p auto --sysbuild -b core65/esp32s3/procpu sensor_board -t menuconfig
 
-# Using the wrapper
-./run.sh -b core65/esp32s3/procpu menuconfig
+# Container
+./run.sh menuconfig -b core65/esp32s3/procpu
 ```
 
-### Docker Container
+(using-the-container)=
+### Using the container
+
+`run.sh` builds `sensor_board` for AUX-Core by default. It always uses
+`--sysbuild`, also for the RP2350, so the output is always in one subdirectory
+per image:
 
 ```shell
-# Open a shell inside the dev container
-./run.sh -b core65/esp32s3/procpu shell
+# AUX-Core
+./run.sh build
+
+# Another board, or another application
+./run.sh build -b micrometer@2/esp32s3/procpu
+./run.sh build -b tel65/stm32wle5xx -a abby
+
+# Open a shell in the container, or run a single command
+./run.sh shell
+./run.sh exec west twister -T tests -v --inline-logs
+
+# Delete all build output
+./run.sh clean
 ```
 
+```{important}
+Run `./run.sh clean` when you switch between native and container builds. They
+use the same `build/` directory, and the next build fails otherwise.
+```
+
+Every workspace has its own container, which keeps running in the background.
+Stop it with `./run.sh container stop`. All commands and options are listed by
+`./run.sh --help`.
+
 ## Flashing
+
+```{note}
+Flashing from inside the container is not supported. `west flash` needs the
+native setup and a native build. For a container build, use one of the methods
+below that do not need `west`. The required tools, e.g. `esptool`, have to be
+installed on your computer. The native setup already includes `esptool`.
+```
 
 ### Zephyr's West
 
@@ -114,8 +210,12 @@ For the RP2040, use `picotool` as described in
 since both MCUboot and the application have to be flashed.
 
 For the RP2350, hold `BOOTSEL` while connecting the board, then copy the UF2
-file of a build without `--sysbuild`:
+file:
 
 ```shell
+# Build without --sysbuild
 cp build/zephyr/zephyr.uf2 /media/${USER}/RP2350
+
+# Build with --sysbuild, or in the container
+cp build/sensor_board/zephyr/zephyr.uf2 /media/${USER}/RP2350
 ```

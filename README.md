@@ -64,63 +64,126 @@ expertise in aerospace engineering!
 
 ## :hammer_and_wrench: Setup
 
-Setup zephyr using either the docker container in this directory or follow the
-[Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html)
-from the Zephyr project.
+There are two ways to set up AURORA:
+
+| | Native | Container |
+|---|---|---|
+| **Good for** | Regular development and flashing boards | Building without installing the Zephyr SDK and its dependencies |
+| **Needs** | Debian, Ubuntu or Fedora with Python 3.12 or newer | [Docker](https://docs.docker.com/engine/install/) or [podman](https://podman.io/docs/installation) |
+| **Script** | `install.sh` | `run.sh` |
+
+For both, first create a workspace and clone AURORA into it.
+Zephyr and its modules are downloaded to the same workspace, so it should not
+contain anything else:
+
+```bash
+mkdir zephyr_workspace
+cd zephyr_workspace
+git clone https://github.com/AUXSPACEeV/aurora
+cd aurora
+```
 
 ### Native
 
-First, create a workspace:
+Run the installation script in the **\<aurora\>** dir:
 
 ```bash
-mkdir zephyr_workspace && cd zephyr_workspace
+./install.sh
 ```
 
-Then, install the system dependencies for your distro:
+It shows what it is going to do and asks for confirmation.
+Then it installs everything that is missing:
 
-<details> <summary> <b>Debian/Ubuntu packages (x86)</b> </summary>
+* the system packages, using `sudo`
+* a Python virtual environment with `west` in *zephyr_workspace/.venv*
+* Zephyr, its modules, Python packages and binary blobs
+* the Zephyr SDK with the toolchains for all boards and the unit tests
+* the recorded flights in `flight_logs`, using Git LFS
+
+A new installation downloads several GB, so it can take a while.
+If something goes wrong, just run the script again.
+Do not start it with `sudo`, it asks for your password when it is needed.
+
+**Activate the virtual environment in every new terminal** before using `west`:
 
 ```bash
-sudo apt install --no-install-recommends git cmake ninja-build gperf \
-  ccache dfu-util device-tree-compiler wget python3-dev python3-venv python3-tk \
-  xz-utils file make gcc libsdl2-dev libmagic1
+source ../.venv/bin/activate
+```
+
+<details> <summary> <b>Options of install.sh</b> </summary>
+
+| Option | Description |
+|---|---|
+| `-n`, `--dry-run` | Only print what would be done |
+| `-y`, `--yes` | Do not ask for confirmation |
+| `-u`, `--update` | Switch all modules to the versions in `west.yml`, e.g. after `git pull` |
+| `-t`, `--toolchain NAME` | Only install this toolchain, can be used repeatedly |
+| `--sdk-base DIR` | Install the SDK in this directory instead of your home directory |
+| `--skip-packages` | Do not install system packages, e.g. on other distros |
+| `--skip-sdk` | Do not install the Zephyr SDK |
+
+Without `--update`, the script does not change the versions in a workspace that
+already has all modules.
+
+</details>
+
+<details> <summary> <b>Manual installation</b> </summary>
+
+Use these steps if the script does not support your distro.
+More information can be found in the
+[Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html)
+from the Zephyr project.
+
+First, install the system dependencies.
+On other distros, the packages can have different names.
+
+Debian/Ubuntu:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+    git git-lfs cmake ninja-build gperf ccache dfu-util \
+    device-tree-compiler wget python3-dev python3-venv python3-tk \
+    xz-utils file make gcc libsdl2-dev libmagic1
 
 # x86 specific
 sudo apt-get install -y --no-install-recommends \
     gcc-multilib g++-multilib
 ```
 
-</details>
-
-<details> <summary> <b>Fedora packages</b> </summary>
+Fedora:
 
 ```bash
 sudo dnf install -y \
-    git cmake ninja-build gperf \
-    ccache dfu-util dtc wget python3-devel python3-virtualenv python3-tkinter \
-    xz file make gcc gcc-c++ glibc-devel.i686 libstdc++-devel.i686 \
+    git git-lfs cmake ninja-build gperf ccache dfu-util dtc wget which \
+    python3-devel python3-tkinter xz file make gcc gcc-c++ \
     SDL2-devel file-libs
+
+# x86 specific
+sudo dnf install -y glibc-devel.i686 libstdc++-devel.i686
 ```
 
-</details>
-
-Using a python virtualenv, install west, zephyr's pythondependencies and
-the zephyr sdk with the required toolchains:
+Then, run the following commands in the **\<aurora\>** dir.
+Their order is important:
 
 ```bash
-# Setup python virtual environment
-python3 -m venv .venv
-source .venv/bin/activate
+# Setup python virtual environment in the workspace
+python3 -m venv ../.venv
+source ../.venv/bin/activate
 
 # Install west
 python3 -m pip install west
 
 # Initialize the zephyr workspace
-west init -m https://github.com/AUXSPACEeV/aurora --mr main .
-cd aurora
+west init --local .
 west update
-west zephyr-export
+
+# Has to be done before the remaining commands
 west packages pip --install
+west zephyr-export
+
+# Add the binary blobs
+west blobs fetch
 
 # Install the desired toolchains
 west sdk install -t \
@@ -129,87 +192,92 @@ west sdk install -t \
     xtensa-espressif_esp32s3_zephyr-elf \
     x86_64-zephyr-elf
 
-# Add the binary blobs
-west blobs fetch
+# Download the recorded flights
+git lfs install --local
+git lfs pull
 ```
 
-This should leave a directory setup like so:
+</details>
+
+### Container
+
+After installing Docker or podman, build AURORA in the **\<aurora\>** dir:
+
+```bash
+# Build sensor_board for AUX-Core
+./run.sh build
+
+# Build for another board, or another application
+./run.sh build -b micrometer@2/esp32s3/procpu
+./run.sh build -b tel65/stm32wle5xx -a abby
+```
+
+The first call downloads the container image (more than 8 GB), Zephyr and its
+modules, so it can take a while.
+If the image cannot be downloaded, it is built on your computer instead.
+The workspace is mounted into the container, so changes that you perform inside
+the container will take effect outside and vice-versa.
+
+Do not use `sudo` with `run.sh`.
+If Docker does not work without it, follow the
+[post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/).
+
+<details> <summary> <b>Commands and options of run.sh</b> </summary>
+
+| Command | Description |
+|---|---|
+| `./run.sh build` | Build the application |
+| `./run.sh menuconfig` | Open the menuconfig |
+| `./run.sh shell` | Open a shell in the container |
+| `./run.sh exec CMD` | Run any command, e.g. `./run.sh exec west update` |
+| `./run.sh clean` | Delete all build output |
+| `./run.sh container stop` | Stop the container, which otherwise keeps running |
+| `./run.sh container rm` | Remove the container, the next command creates a new one |
+| `./run.sh container rmi` | Remove the container and its images |
+
+Docker is used if it is installed, otherwise podman.
+Use `--engine` to select one of them.
+All options are listed by `./run.sh --help`.
+
+To change the defaults, create the file `aurora.env` next to `run.sh`:
+
+```bash
+ZEPHYR_BOARD="micrometer@2/esp32s3/procpu"
+CONTAINER_ENGINE="podman"
+```
+
+**Good to know:**
+
+* Every workspace has its own container.
+* If `run.sh` warns that the container uses an older image, update it with
+  `./run.sh container rm`.
+  This discards everything you have installed in the container, but not your
+  workspace.
+* After changing `west.yml`, e.g. with `git pull`, update the modules with
+  `./run.sh exec west update` and `./run.sh exec west blobs fetch`.
+* Run `./run.sh clean` when you switch between native and container builds.
+* Older versions of `run.sh` used a container called
+  `auxspace-avionics-builder`.
+  It is not used anymore.
+  If you do not need anything in it, stop and remove it with
+  `docker rm -f auxspace-avionics-builder`, or the same command with `podman`.
+
+</details>
+
+### Directory Structure
+
+Both ways should leave a directory setup like so.
+*.venv* only exists after the native setup:
 
 ```bash
 zephyr_workspace
 ├── aurora
+├── bootloader
 ├── modules
 ├── .venv
 ├── .west
 └── zephyr
 ```
-
-### Docker
-
-<details> <summary> <b>Docker setup guide</b> </summary>
-
-**Build Dependencies**
-
-If you don't want to install all Zephyr dependencies by yourself and system-wide,
-this repository also comes with a configured docker container.
-
-To install docker, head to the
-[docker install instructions](https://docs.docker.com/engine/install/),
-select your distro and follow the instructions.
-
-[podman](https://podman.io/docs/installation)
-also works for this project and can be selected using the `--engine`
-option in the `run.sh` wrapper.
-
-**Directory setup**
-
-Create a workspace and add the aurora app to it:
-
-```bash
-mkdir zephyr_workspace
-cd zephyr_workspace
-git clone -b main https://github.com/AUXSPACEeV/aurora.git aurora
-cd aurora
-```
-
-**Container and Zephyr Workspace**
-
-After installing docker, all requirements are met to run the setup:
-
-```bash
-# Open a shell in the development container for the AUX-Core board
-./run.sh -b core65/esp32s3/procpu shell
-
-# Inside the container: add the binary blobs (required for the ESP32-S3)
-west blobs fetch
-```
-
-**note:** This can take a long time, since the docker container is quite big
-and ghcr.io is rather slow.
-Build the container yourself with the `--rebuild` option or just use `CTRL + C`
-when the container is being pulled.
-
-The Zephyr workspace is configured to be at *$(pwd)/..*.
-Zephyr itself is then found at *zephyr_workspace/zephyr* and this
-application at *zephyr_workspace/aurora*.
-
-This should leave a directory setup like so:
-
-```bash
-zephyr_workspace
-├── aurora
-├── modules
-├── .west
-└── zephyr
-```
-
-*zephyr_workspace* is mounted into the container, so changes that you perform
-inside the container will take effect outside and vice-versa.
-
-Run `west update` in *zephyr_workspace/aurora* to update modules, followed by
-`west blobs fetch` to make sure the binary blobs are still in place.
-
-</details>
 
 ## :hammer: Build
 
@@ -218,9 +286,7 @@ The important directories in this project are
 1. **\<zephyr_workspace\>**
 2. **\<aurora\>**
 
-If you ran
-`west init -m https://github.com/AUXSPACEeV/aurora --mr main .`
-in **~/zephyr_workspace** then **\<aurora\>** will be at
+If you created the workspace in **~/zephyr_workspace**, then **\<aurora\>** is at
 **~/zephyr_workspace/aurora**.
 
 The default target is the **AUX-Core** board (`core65`), which is based on an
@@ -317,13 +383,19 @@ Zephyr provides a testing environment called `twister`.
 This repo adds twister compliant testcases under `tests/`:
 
 ```bash
-# In docker:
+# Native
 west twister -T tests -v --inline-logs
+
+# In the container
+./run.sh exec west twister -T tests -v --inline-logs
 ```
 
 **note:** Make sure to install the necessary toolchain for a given test!
-e.g. the basic tests require `x86_64-zephyr-elf`:
+e.g. the basic tests require `x86_64-zephyr-elf`.
+`install.sh` installs it by default, unless you select other toolchains:
 
 ```bash
 west sdk install -t x86_64-zephyr-elf
 ```
+
+The container image for ARM computers does not include this toolchain.
