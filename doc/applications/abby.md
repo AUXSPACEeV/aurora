@@ -2,15 +2,16 @@
 
 **Source:** [`abby`](https://github.com/AUXSPACEeV/aurora/tree/main/abby)
 
-`Abby` is the telemetry bridge that runs on
-{doc}`AUX-Tel </boards/auxspace/AUX-Tel/stm32wl/doc/tel65>`. AUX-Tel sits in
-the AUX-Stack next to a brain board and owns the long-range link, so `Abby`
-is a bridge rather than a flight computer: it moves telemetry frames
-between the stack data connector's UART and the LoRa radio.
+`Abby` is the telemetry bridge between {doc}`sensor_board <sensor_board>` and
+ground support.
+{doc}`AUX-Tel </boards/auxspace/AUX-Tel/stm32wl/doc/tel65>` is an example board
+that runs abby and sits in the AUX-Stack somewhere next to a brain board and
+owns the long-range link, so `Abby` is a bridge rather than a flight computer.
+It moves telemetry frames between the stack data connector's UART and the
+LoRa radio.
 
 It runs no state machine, reads no sensors and makes no flight decisions.
-{doc}`sensor_board <sensor_board>` does all of that on AUX-Core; `Abby`
-only moves its words further.
+{doc}`sensor_board <sensor_board>` does all of that.
 
 ## The two roles
 
@@ -19,58 +20,26 @@ two AUX-Tel boards flashed with one each are the two ends of a link:
 
 | Role | Direction | Where it runs |
 |---|---|---|
-| `ABBY_ROLE_RELAY` (default) | stack UART in → LoRa out | On the vehicle, next to a brain board |
-| `ABBY_ROLE_RECEIVE` | LoRa in → stack UART out | On the ground |
+| `ABBY_ROLE_RELAY` (default) | stack UART in => LoRa out | On the vehicle, next to a brain board |
+| `ABBY_ROLE_RECEIVE` | LoRa in => stack UART out | On the ground |
 
-In the receive role every packet that validates is written verbatim to the
-stack connector's UART, so whatever is attached there - a brain board, or a
-USB-serial adapter on a bench - sees exactly the byte stream a directly
-wired sender would have produced. That is what makes the roles compose:
-a receive-role board is a drop-in stand-in for a cable.
+In the receive role every packet that validates is written to the stack
+connector's transport, so whatever is attached there (e.g. a brain board, a
+USB-serial adapter on a bench, ...), sees what the radio receives.
 
 ```{important}
 Both roles are built from the same radio Kconfig, and that is deliberate.
 A LoRa packet only demodulates when both ends agree on frequency,
 spreading factor and bandwidth, and a mismatch is **indistinguishable from
-no transmitter at all** - no error, no counter, nothing on the air as far
+no transmitter at all**: no error, no counter, nothing on the air as far
 as the receiver can tell. Building both ends from one application keeps
 them in step instead of leaving it to two separate sets of constants.
 
 The same trap applies to anything else listening, including Zephyr's
-`samples/drivers/lora/receive`, which hardcodes 865.1 MHz and SF10 -
+`samples/drivers/lora/receive`, which hardcodes 865.1 MHz and SF10,
 neither of which matches `Abby`'s defaults. `abby status` prints the radio
 parameters so two boards can be compared at a glance.
 ```
-
-## Why UART and not CAN
-
-AUX-Tel carries an MCP2515 CAN controller on the stack's CAN pair, and CAN
-was the original plan for this link. The link is UART instead, for two
-reasons: the stack UART reaches the Daphnis-I module directly, whereas the
-CAN controller needs
-{ref}`two netlist fixes <outstanding-rev-01-fixes>` that rev 01 does not have;
-and the telemetry library's
-{doc}`uart-link engine </lib/telemetry>` already frames its data for a
-transparent UART bridge, so an HC-12 and an AUX-Tel are interchangeable
-from the sender's point of view.
-
-The CAN controller is still described in devicetree and left disabled. See
-the board doc if you want it.
-
-## Relaying verbatim
-
-`Abby` never looks inside a payload. It validates the frame and passes the
-bytes on unchanged, which buys three things:
-
-- A ground station that can already decode an HC-12 downlink decodes this
-  one with no changes - the bytes are identical, only the radio differs.
-- A new packet type travels end to end without touching this application.
-- There is nothing here to keep in sync with the sender beyond the framing
-  itself, and that lives in one shared header
-  (`include/aurora/lib/telemetry/wire.h`) which both the
-  {doc}`HC-12 backend </lib/telemetry>` and this application include. A
-  framing mismatch between two separately built firmwares is only visible
-  as silent packet loss over RF, so there is deliberately one definition.
 
 ## Architecture
 
@@ -78,9 +47,16 @@ Each transport owns a file: `link.c` is the stack connector UART,
 `downlink.c` is the radio. Each is a source in one role and a sink in the
 other, so the role only decides which way frames flow between them.
 
+```{important}
+There is only a UART implementation at the moment, since CAN is not in a
+working state.
+After the general Stack connecter API has been defined, development will
+include CAN.
+```
+
 ### Relay role
 
-Two threads, one slot between them.
+This example shows sending via UART: two threads, one slot between them.
 
 ```text
   stack connector UART            LoRa
@@ -103,7 +79,7 @@ happens.
 
 ### Receive role
 
-One thread, and no buffering at all.
+One thread, and no buffering at all (UART example).
 
 ```text
             LoRa                  stack connector UART
@@ -117,7 +93,7 @@ A LoRa packet carries its own boundaries, so there is no byte stream to
 resynchronise and no partial frame to reassemble: a received packet either
 is a frame or is not one. The worker blocks in `lora_recv()`, validates
 what arrives with `telemetry_wire_validate()`, and writes it straight out
-of the UART - about 6 ms for a 70-byte frame at 115200 baud. Packets
+of the UART. About 6 ms for a 70-byte frame at 115200 baud. Packets
 arriving during that write are missed, which costs nothing in practice
 because the duty-cycle budget at the far end puts seconds between them.
 
