@@ -21,6 +21,11 @@ jobs:
       matrix:
         include:
           - app: sensor_board
+            board: core65@1/esp32s3/procpu
+            artifact: core65_v1
+            toolchain: xtensa-espressif_esp32s3_zephyr-elf
+            extra_args: "--sysbuild"
+          - app: sensor_board
             board: sensor_board_v2/rp2040
             artifact: sensor_board_v2_rp2040
             toolchain: arm-zephyr-eabi
