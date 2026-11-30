@@ -143,13 +143,16 @@ Both a native setup and a Docker-based setup are supported. The Docker path is r
 mkdir zephyr_workspace && cd zephyr_workspace
 git clone -b main https://github.com/AUXSPACEeV/aurora.git aurora
 cd aurora
-./run.sh -b sensor_board_v2/rp2040 shell
+./run.sh -b core65/esp32s3/procpu shell
 ```
 
 Once your environment is set up, build the project with `west` from the `aurora/` directory:
 
 ```bash
-west build -b sensor_board_v2/rp2040 sensor_board
+# Required for the ESP32-S3 boards
+west blobs fetch
+
+west build -p --sysbuild -b core65/esp32s3/procpu sensor_board
 ```
 
 Run the test suite to verify your changes don't break anything:

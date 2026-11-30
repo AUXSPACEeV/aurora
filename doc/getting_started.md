@@ -29,22 +29,26 @@ All `west` commands must be run from the `aurora/` directory.
 Build the primary `sensor_board` application for one of the supported boards:
 
 ```shell
-# RP2040 (primary target)
-west build -b sensor_board_v2/rp2040 sensor_board
+# AUX-Core, ESP32-S3 (primary target)
+west build -p --sysbuild -b core65/esp32s3/procpu sensor_board
 
-# RP2350 RISC-V
-west build -b sensor_board_v2/rp2350a/hazard3 sensor_board
+# µMeter, ESP32-S3 (revision 2)
+west build -p --sysbuild -b micrometer@2/esp32s3/procpu sensor_board
 
-# ESP32-S3 Micrometer board
-west build -b micrometer/esp32s3/procpu --sysbuild sensor_board/
+# sensor_board_v2, RP2040
+west build -p --sysbuild -b sensor_board_v2/rp2040 sensor_board
+
+# sensor_board_v2, RP2350 RISC-V (no MCUboot)
+west build -p -b sensor_board_v2/rp2350a/hazard3 sensor_board
 ```
 
 ````{note}
-Build output is located at `build/zephyr/zephyr.uf2` and
-`build/zephyr/zephyr.elf` for the default builds, while `--sysbuild` generates
-subdirectories for `MCUBoot` and the application at
-`build/mcuboot/zephyr/zephyr.elf` and
+`--sysbuild` creates one subdirectory per image. For boards that use MCUboot,
+the bootloader is at `build/mcuboot/zephyr/zephyr.bin` and the application at
 `build/sensor_board/zephyr/zephyr.signed.bin`.
+
+Without `--sysbuild`, the output is in `build/zephyr/`, e.g.
+`build/zephyr/zephyr.uf2` for the RP2350.
 ````
 
 ### Interactive Kconfig
@@ -54,14 +58,14 @@ subdirectories for `MCUBoot` and the application at
 west build -b \<BOARD\> -t menuconfig \<APPLICATION\>
 
 # Using the wrapper
-./run.sh -b sensor_board_v2/rp2040 menuconfig
+./run.sh -b core65/esp32s3/procpu menuconfig
 ```
 
 ### Docker Container
 
 ```shell
 # Open a shell inside the dev container
-./run.sh -b sensor_board_v2/rp2040 shell
+./run.sh -b core65/esp32s3/procpu shell
 ```
 
 ## Flashing
@@ -73,11 +77,12 @@ west flash
 ```
 
 ````{note}
-Boards like the esp32s3 that use an interactive download mechanism need to
-trigger the download mechanism **twice** for sysbuild binaries, since flashing
-multiple binaries require multiple reboots.
+If an ESP32-S3 board has to be put into download mode by hand, `west flash`
+needs this **twice** for sysbuild binaries, since flashing multiple binaries
+requires multiple reboots. Using [esptool](#esptool-aux-core) instead avoids
+this, as it flashes both binaries at once.
 
-In case of the esp32s3, start by booting in download mode, run the flashing
+To use `west flash` anyway, start by booting in download mode, run the flashing
 command and wait for the first binary to be flashed.
 
 Reboot the board by cutting and re-establishing power to it, while still
@@ -86,19 +91,31 @@ asserting the switch that activates download mode.
 Repeat until the flashing command has finished.
 ````
 
-### OpenOCD (CMSIS-DAP)
+(esptool-aux-core)=
+### Esptool (AUX-Core)
+
+Hold `BOOT` while powering up the board, flash both images, then power-cycle
+it without holding `BOOT`:
 
 ```shell
-# e.g. sensor_board_v2/rp2040
-sudo openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg \
-  -c "adapter speed 5000" \
-  -c "program build/zephyr/zephyr.elf verify reset exit"
+# Replace /dev/ttyACM0 with the serial port of your board
+esptool --chip esp32s3 -p /dev/ttyACM0 -b 921600 write-flash \
+  0x0 build/mcuboot/zephyr/zephyr.bin \
+  0x20000 build/sensor_board/zephyr/zephyr.signed.bin
 ```
 
-### USB (on sensor_board_v2 via RPi Pico BOOTSEL mode)
+See {doc}`AUX-Core </boards/auxspace/AUX-Core/esp32s3/doc/core65>` for more
+information about the board.
 
-Hold BOOTSEL while connecting the board, then copy the UF2 file:
+### USB (sensor_board_v2)
+
+For the RP2040, use `picotool` as described in
+{doc}`Sensor Board v2 </boards/auxspace/sensor_board_v2/doc/sensor_board_v2>`,
+since both MCUboot and the application have to be flashed.
+
+For the RP2350, hold `BOOTSEL` while connecting the board, then copy the UF2
+file of a build without `--sysbuild`:
 
 ```shell
-cp build/zephyr/zephyr.uf2 /media/${USER}/RPI-RP2
+cp build/zephyr/zephyr.uf2 /media/${USER}/RP2350
 ```
