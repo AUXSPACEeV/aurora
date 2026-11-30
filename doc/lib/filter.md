@@ -18,14 +18,16 @@ On every state-machine tick the filter runs a predict/update cycle:
   world-frame vertical acceleration as a control input
   ($B = [\tfrac{1}{2} \Delta t^2,\; \Delta t]^\top$) while
   growing the covariance by a process-noise term scaled with
-  $\Delta t$. $\Delta t$ is clamped to 1 s to prevent
-  filter blow-up.
+  $\Delta t$. If $\Delta t$ is longer than 1 s, the predict
+  step is **skipped** to prevent filter blow-up.
 - The update step corrects the state with the latest barometric
   altitude reading through the standard Kalman gain. A
   normalised-innovation-squared (NIS / Mahalanobis) gate of 25
   ($\approx 5\sigma$) rejects obvious sensor glitches; the gate
-  is disabled for the first 30 updates (~3 s at 10 Hz) to ride out the
-  initial transient before the prior covariance settles.
+  is disabled for the first 30 updates (about 0.3 s at 100 Hz) to ride out
+  the initial transient. After that, it is only active while the altitude
+  variance is not larger than the measurement noise
+  ($P_{00} \leq R$).
 
 Apogee detection combines three criteria evaluated on every call to
 `filter_detect_apogee()`:
@@ -39,13 +41,14 @@ Apogee detection combines three criteria evaluated on every call to
 All three must hold for `CONFIG_FILTER_APOGEE_DEBOUNCE_SAMPLES`
 consecutive samples before apogee is latched and the
 $\text{BURNOUT} \rightarrow \text{APOGEE}$ state transition is
-reported. Once latched, the filter keeps reporting
-apogee without re-evaluating the criteria.
+reported. `filter_detect_apogee()` returns 1 **only once**, on the call
+that detects apogee. After that, it returns 0 until `filter_init()` is
+called again.
 
 Three tunable noise parameters (altitude process noise Q_alt, velocity
 process noise Q_vel, and measurement noise R) plus the debounce sample
-count are exposed as Kconfig options so they can be adjusted without
-recompiling the filter source.
+count are exposed as Kconfig options, so they can be adjusted without
+changing the filter source. The firmware still has to be rebuilt and flashed.
 
 A Python simulation tool
 ([tools/sim_flight_kalman.py](https://github.com/AUXSPACEeV/aurora/blob/main/tools/sim_flight_kalman.py))

@@ -165,11 +165,16 @@ west twister -T tests -v --inline-logs
 
 The documentation lives in the `doc/` directory and is built with [Sphinx](https://www.sphinx-doc.org/) and [Doxygen](https://www.doxygen.nl/). The published result is available at [aurora.auxspace.de](https://aurora.auxspace.de/).
 
-To build the docs locally, install the dependencies and run the Makefile from the `doc/` directory:
+To build the docs locally, install Doxygen and the Python dependencies, then run Doxygen and the Makefile from the `doc/` directory:
 
 ```bash
 pip install -r doc/requirements.txt
-cd doc && make html
+cd doc
+
+# Generates the API reference, which is required by the next step
+doxygen
+
+make html
 ```
 
 The output is written to `doc/_build_sphinx/html/`. Open `index.html` in your browser to preview your changes.

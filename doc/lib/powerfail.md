@@ -7,10 +7,18 @@ a small powerfail mitigation subsystem to handle power failures in a way that
 preserves data.
 
 When a power failure is detected the subsystem stops every registered data
-logger, so the card is not left mid-write, raises the powerfail
+logger from accepting new records, raises the powerfail
 {doc}`notification <notify>`, invokes the application's callback and, with
 `CONFIG_AURORA_POWERFAIL_SHUTDOWN`, powers the board down. When power comes
 back, the loggers are released again and the deassert callback runs.
+
+```{warning}
+This only **pauses** logging. It does **not** flush or close the log, and it
+does not stop a write that is already in progress. While there is still power,
+the periodic flush of `sensor_board` (about once per second) also keeps
+running. Records that have not been written yet can be lost, and a write can
+still be cut off.
+```
 
 A power failure event is detected by a configured gpio pin.
 In a devicetree, the setup for a pulled-up GPIO pin would look like this:

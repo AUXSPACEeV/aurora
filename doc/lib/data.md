@@ -7,19 +7,20 @@ through a pluggable formatter backend (vtable pattern).
 ## Built-in Formatters
 
 The flight-time path uses a fixed-size **binary** formatter that writes
-directly to a raw flash partition or to a raw region of a disk-access
-block device. Two text formatters are provided as post-flight
+to a raw flash partition, to a raw region of a disk-access block device
+or to a file. Two text formatters are provided as post-flight
 conversion targets.
 
-- **Binary** (`CONFIG_DATA_LOGGER_BIN`): live flight-time log, no
-  filesystem. Two backends are selectable via
-  `CONFIG_DATA_LOGGER_BIN_BACKEND`:
+- **Binary** (`CONFIG_DATA_LOGGER_BIN`): live flight-time log. Three
+  backends are selectable via `CONFIG_DATA_LOGGER_BIN_BACKEND`:
 
   - `DATA_LOGGER_BIN_BACKEND_FLASH` — internal flash partition,
     treated as a circular ring with **boost-freeze** semantics.
   - `DATA_LOGGER_BIN_BACKEND_DISK` — sector range of a Zephyr
     disk-access device (typically SD card), written linearly through a
-    RAM ring buffer.
+    RAM ring buffer. Used by `sensor_board_v2`.
+  - `DATA_LOGGER_BIN_BACKEND_FS` — ordinary file on a mounted filesystem,
+    written linearly. Used by **AUX-Core and µMeter**.
 
   See {ref}`bin-format` below.
 
@@ -38,8 +39,9 @@ conversion targets.
 ## Binary Flight-Time Log
 
 The binary formatter is the live writer used during a flight. It
-bypasses the filesystem entirely and writes frame-aligned blocks
-straight to one of two backends. The on-storage layout is identical
+writes frame-aligned blocks to one of three backends. The flash and disk
+backends bypass the filesystem; the filesystem backend writes the same
+frames to a file. The on-storage layout is identical
 across backends: a sequence of fixed-size *frames*
 (`CONFIG_DATA_LOGGER_BIN_FRAME_SIZE`, typically one flash erase block
 of 4096 bytes). Each frame begins with a 32-byte
@@ -100,18 +102,21 @@ card via `zephyr,sdmmc-disk`). The region is described by an
     flight_log_disk: flight-log-disk {
         compatible = "auxspaceev,flight-log-disk";
         disk-name = "MMC";
-        offset-bytes = <0x40000000>;  /* skip first 1 GiB of card */
-        size-bytes   = <0x20000000>;  /* 512 MiB region */
+        offset-bytes = <0x2 0x00000000>;  /* skip first 8 GiB of card */
+        size-bytes   = <0x1 0xF0000000>;  /* 7.75 GiB region */
     };
 };
 ```
+
+Both values are 64-bit and written as two 32-bit cells, `<HI LO>`.
+`size-bytes` is optional: without it, the region extends to the end of
+the disk.
 
 Both `offset-bytes` and `size-bytes` must be whole multiples of the
 disk's logical sector size (queried at runtime via
 `DISK_IOCTL_GET_SECTOR_SIZE` — always 512 on SD/MMC), and
 `size-bytes` must additionally be a whole multiple of
-`CONFIG_DATA_LOGGER_BIN_FRAME_SIZE`. The DT cell width caps either
-value at 4 GiB - 1. The application is responsible for ensuring any
+`CONFIG_DATA_LOGGER_BIN_FRAME_SIZE`. The application is responsible for ensuring any
 filesystem on the same card does not overlap this range.
 
 #### Auto-formatting the companion FAT volume
@@ -122,23 +127,38 @@ flight-log region. After Zephyr's fstab has tried to automount the
 volume, the first sector of the flight-log raw region is read and
 tested for the `AURORA_BIN_FRAME_MAGIC`:
 
-- If a flight frame is present, the card is left untouched —
-  recovery of an existing flight log takes priority.
-- Otherwise the FAT volume is unmounted (if fstab automounted it),
-  reformatted, and remounted, even if it was previously healthy.
+- If a flight frame is present **and** the FAT volume can be mounted and
+  written to, the card is left untouched.
+- If a flight frame is present, but the FAT volume is corrupt, cannot be
+  mounted or is read-only, **the FAT volume is formatted**. Its files are
+  lost, but the raw flight log is kept.
+- If there is no flight frame, the FAT volume is always formatted, even if
+  it was healthy.
 
-Flight-log magic is the sole gate, so a card carrying a valid FAT but
-no flight log is reformatted on the next boot. This is what makes a
-fresh SD card and a sim run with a blank RAM disk both come up with a
-usable filesystem without manual intervention, while still guaranteeing
-that an existing flight log is never overwritten. Requires the DT
-chosen `auxspace,ffs` to point at the `zephyr,fstab,fatfs` entry
-whose disk-name matches the flight-log-disk node.
+Formatting writes a new MBR with one FAT partition that ends at
+`offset-bytes`, so it cannot reach the raw flight-log region behind it.
+The volume is unmounted first (if fstab automounted it) and mounted again
+afterwards.
 
-Both arms of the guard are exercised by the
-`aurora.lib.data.disk_auto_mkfs` ztest suite under
-`aurora/tests/lib/data_disk_auto_mkfs`. The suite runs on
-`native_sim` against a RAM disk:
+If the disk cannot be initialised, its size cannot be read, the raw region
+is misaligned or does not fit on the card, or its first sector cannot be
+read, the card is left untouched. The flight log then stays offline, which
+**prevents arming** until the problem is fixed and the board is rebooted.
+
+Requires the DT chosen `auxspace,ffs` to point at the `zephyr,fstab,fatfs`
+entry whose disk-name matches the flight-log-disk node.
+
+```{warning}
+Turning this option off does not rule out formatting.
+`CONFIG_FS_FATFS_MOUNT_MKFS`, which Zephyr enables by default, also formats a
+volume when mounting it finds no supported file system. This applies to the
+`FS` backend as well, and includes exFAT cards unless
+`CONFIG_FS_FATFS_EXFAT` is enabled.
+```
+
+The guard is exercised by the `aurora.lib.data.disk_auto_mkfs` ztest suites
+under `aurora/tests/lib/data_disk_auto_mkfs`. They run on `native_sim`
+against a RAM disk:
 
 - `disk_auto_mkfs_blank` boots from a blank RAM disk, lets the
   `SYS_INIT` hook reformat and remount the FAT volume, and asserts
@@ -147,6 +167,10 @@ Both arms of the guard are exercised by the
   with `AURORA_BIN_FRAME_MAGIC`, re-invokes the auto-format entry
   point to mimic a reboot from a populated card, and asserts that the
   magic survives the call and the FAT volume remains mounted.
+- `disk_auto_mkfs_corrupt` covers a corrupt FAT volume next to recorded
+  flight data: the volume is rebuilt and the raw region is kept.
+
+#### Writing
 
 The disk writer is purely **linear** from the configured offset — the
 region is sized for many minutes of flight, so circular wrap is not
@@ -164,9 +188,44 @@ At the default 16 slots × 4 KiB frames the ring buffers ~64 KiB of
 telemetry, enough to ride out an SD card's 100+ ms internal
 garbage-collection stall before the producer back-pressures.
 
+### Filesystem Backend (linear, append)
+
+Writes the flight log to `<name>_N.bin` in `CONFIG_DATA_LOGGER_BASE_PATH`. On
+AUX-Core and µMeter, this is `/MMC:/DATA/flight_N.bin`. No raw region is
+needed, and the devicetree chosen `auxspace,flight-log-disk` is not used.
+
+Every committed frame is already part of a normal file. If the board stops
+unexpectedly, you can therefore take the log straight from the card, without
+a conversion:
+
+- A full frame is written as soon as the next record no longer fits into it.
+- `sensor_board` also flushes the log about once per second. The logger
+  flushes it on {c:enumerator}`DLE_BOOST`, {c:enumerator}`DLE_LANDED` and when
+  it is closed. A flush writes the current frame even if it is not full, and
+  then syncs the file.
+- There is no ring and no extra writer thread. A write error stops further
+  records from being stored until the log is opened again.
+
+Each boot session uses one file:
+
+- Arming again appends to the same file. So does a flight that continues
+  after a watchdog or fatal-error reset.
+- A power-on, reset pin, brownout or debugger reset starts the next file.
+- A file that ends in the middle of a frame is cut back to its last whole
+  frame when it is opened again.
+
+Once all file numbers up to `CONFIG_DATA_LOGGER_MAX_FILES` are taken, new
+sessions are appended to the file with the highest number.
+
+`CONFIG_DATA_LOGGER_CONVERT` is off by default with this backend. Decode the
+log on your computer with [`binlog.py`](/tools/binlog.md) instead. If you
+enable the conversion, it reads the file of the current session.
+`CONFIG_DATA_LOGGER_BIN_FS_PATH` is only used if nothing has been logged since
+boot.
+
 ### Common Behaviour
 
-If the producer cannot get a free buffer/slot within
+With the flash and disk backends, if the producer cannot get a free buffer/slot within
 `CONFIG_DATA_LOGGER_BIN_PRODUCER_TIMEOUT_MS` it drops records and
 sets a sticky error on the logger context.
 
@@ -182,8 +241,12 @@ starting at 0. The converter walks frames from offset 0 and stops at
 the first frame whose magic is invalid (== unwritten storage) **or**
 whose `flight_id` differs from the first frame's — that is how the
 boundary between the current flight and any leftover data from a
-previous flight is detected. The storage region is **not** erased
+previous flight is detected. The raw storage regions are **not** erased
 between flights; old data is simply ignored.
+
+The filesystem backend is different: when it appends to a file, it keeps
+the `flight_id` and continues the `seq` of that file, so everything in it
+stays one readable log.
 
 ### Lifecycle Events
 
@@ -192,7 +255,8 @@ via {c:func}`data_logger_event`:
 
 - {c:enumerator}`DLE_BOOST` — boost detected. The flash backend
   freezes its ring forward from this point; the disk backend records
-  the event without behavioural change.
+  the event without behavioural change; the filesystem backend flushes
+  the log.
 - {c:enumerator}`DLE_LANDED` — landed. The upstream caller keeps the
   logger open for `CONFIG_DATA_LOGGER_BIN_POST_LANDED_PAD_MS` to
   capture post-landed telemetry, then closes it.
@@ -204,21 +268,23 @@ LANDED + post-landed pad].
 
 ### Post-Flight Conversion
 
-After landing, {c:func}`data_logger_convert` replays the binary log
-through any text formatter:
+With `CONFIG_DATA_LOGGER_CONVERT`, {c:func}`data_logger_convert` replays the
+binary log through any text formatter after landing. The flash and disk
+backends need this to make the log readable as a file. For the filesystem
+backend, it is optional and off by default:
 
 ```c
 /* Convert the on-storage log to CSV on the filesystem. */
 data_logger_convert(&data_logger_csv_formatter, "/data/flight.csv");
 ```
 
-The flight-log region is left intact. Conversion must not run
+The binary log is left intact. Conversion must not run
 concurrently with active logging.
 
 (arming-during-conv)=
 #### Arming During a Conversion
 
-On the sensor board the conversion is driven by a dedicated converter
+If the conversion is enabled, `sensor_board` runs it in a dedicated converter
 thread, woken by {c:func}`data_logger_convert_request` whenever a flight
 log is closed (entry to `IDLE`, `LANDED` or `ERROR`). It can occupy the
 card for minutes, and the state machine re-arms automatically a few

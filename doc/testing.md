@@ -2,7 +2,9 @@
 
 AURORA uses the Zephyr {external+zephyr:ref}`ztest <test-framework>` framework
 and the {external+zephyr:ref}`twister <twister_script>` test runner.
-Unit tests run on `qemu_x86` and require the `x86_64-zephyr-elf` toolchain.
+Most unit tests run on `qemu_x86` and require the `x86_64-zephyr-elf`
+toolchain. `data_disk_auto_mkfs` and `pad_link` run on `native_sim` instead,
+which uses the compiler of your computer.
 
 ## Running Tests
 

@@ -65,9 +65,8 @@ config AURORA_TELEMETRY_UART_LINK_THREAD_PRIORITY
 	int "UART link TX worker thread priority"
 	default 10
 	help
-	  Keep numerically above flight-critical threads (sensors and
-	  state machine run at priority 5-6) so telemetry can never
-	  preempt them.
+	  Keep numerically above the flight thread (sensors and state
+	  machine, priority 6) so telemetry can never preempt it.
 
 endif # AURORA_TELEMETRY_UART_LINK
 
@@ -115,9 +114,8 @@ config AURORA_TELEMETRY_HC12_THREAD_PRIORITY
 	int "HC-12 TX worker thread priority"
 	default 10
 	help
-	  Keep numerically above flight-critical threads (sensors and
-	  state machine run at priority 5-6) so telemetry can never
-	  preempt them.
+	  Keep numerically above the flight thread (sensors and state
+	  machine, priority 6) so telemetry can never preempt it.
 
 config AURORA_TELEMETRY_HC12_AT
 	bool "AT-mode helper (runtime configuration)"

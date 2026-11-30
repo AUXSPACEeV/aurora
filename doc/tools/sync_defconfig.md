@@ -2,18 +2,19 @@
 
 **Source:** [`tools/sync_defconfig.py`](https://github.com/AUXSPACEeV/aurora/blob/main/tools/sync_defconfig.py)
 
-Merge the Zephyr-generated `defconfig` into a board-specific `.conf`.
+Merge a minimal config saved by menuconfig into a board-specific `.conf`.
 
 ## What it does
 
-After a Zephyr build, `build/zephyr/kconfig/defconfig` holds the fully
-resolved Kconfig state for the chosen board. `sync_defconfig.py` folds that
-snapshot back into the tracked `boards/<board>.conf` without losing any
-manual overrides and without re-stating anything that is already covered
-by the project-wide `prj.conf`.
+A normal build does **not** create the `defconfig` file this tool needs. Press
+`D` in menuconfig and keep the suggested file name to save it. It contains the
+minimal Kconfig settings for the chosen board. `sync_defconfig.py` folds them
+back into the tracked `boards/<board>.conf` without losing any manual
+overrides and without re-stating anything that is already covered by the
+project-wide `prj.conf`.
 
-The merge walks the generated `defconfig` line by line and produces a
-merged `<project>/boards/<board>.conf` that:
+The merge walks `defconfig` line by line and produces a merged
+`<project>/boards/<board>.conf` that:
 
 - follows `defconfig`'s ordering and structure;
 - drops any entry already covered by `<project>/prj.conf` (overhead
@@ -35,31 +36,39 @@ python3 tools/sync_defconfig.py <board> <project>
 
 Arguments:
 
-- `board` — Zephyr board name (e.g. `sensor_board_v2/rp2040`). Slashes are
-  translated to underscores when resolving the `.conf` path.
+- `board` — Zephyr board name **without a revision** (e.g.
+  `core65/esp32s3/procpu`, not `core65@1/...`). Slashes are translated to
+  underscores when resolving the `.conf` path.
 - `project` — AURORA project directory (e.g. `sensor_board`).
 
 Expected paths (relative to the `aurora/` root):
 
-- `build/zephyr/kconfig/defconfig` — must exist from a prior `west build`.
+- `build/<project>/zephyr/kconfig/defconfig` with `--sysbuild`, or
+  `build/zephyr/kconfig/defconfig` without it — saved with `D` in menuconfig.
+  Exactly one of them must exist.
 - `<project>/prj.conf` — must exist.
 - `<project>/boards/<board>.conf` — written (created if missing).
 
 Example:
 
 ```bash
-west build -b sensor_board_v2/rp2040 aurora/sensor_board
-python3 aurora/tools/sync_defconfig.py sensor_board_v2/rp2040 sensor_board
+# Run from the aurora/ directory
+west build -p --sysbuild -b core65/esp32s3/procpu sensor_board
+
+# Change the settings, press D and keep the suggested file name
+west build -t menuconfig
+
+python3 tools/sync_defconfig.py core65/esp32s3/procpu sensor_board
 ```
 
 The script reports a summary on stdout:
 
 ```
-Written aurora/sensor_board/boards/sensor_board_v2_rp2040.conf
+Written aurora/sensor_board/boards/core65_esp32s3_procpu.conf
   42 kept, 7 added from defconfig, 3 removed (overhead in prj.conf)
 ```
 
 ## Requirements
 
 - Python 3.10+
-- A completed Zephyr build for the target board.
+- A minimal config saved from menuconfig for the target board.

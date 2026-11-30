@@ -15,13 +15,28 @@ orientation (pitch and roll) and acceleration data.
 ## Attitude
 
 Gyro-integrated body-frame gravity tracker. Anchors the body-frame "up"
-direction from a stationary accelerometer calibration window (typically
-during `SM_ARMED`), then propagates the gravity vector through flight
+direction from a stationary accelerometer calibration window, then propagates the gravity vector through flight
 using gyro measurements to project body-frame acceleration onto the
 world vertical axis for the filter.
 
 Mounting orientation is configured via the `CONFIG_IMU_UP_AXIS_*`
-choice; calibration window length via `CONFIG_IMU_CALIBRATION_SAMPLES`.
+choice.
+
+In `sensor_board`, the calibration **only runs in `SM_IDLE`** and has to finish
+before the state machine can enter `SM_ARMED`:
+
+- It needs at least `CONFIG_IMU_CALIBRATION_SAMPLES` samples (200 by default).
+  It finishes once the gyroscope bias has settled, or after five times that
+  many samples at the latest.
+- Every restart discards all samples collected so far, so the limit above only
+  counts samples since the last restart.
+- It restarts if the board turns faster than
+  `CONFIG_IMU_CALIBRATION_RESTART_DEVIATION_DEG` (5 by default) in degrees per
+  second. The same value in degrees limits how far the board may tilt, both
+  from where the calibration started and from the configured "up" axis. The
+  calibration therefore never finishes while that axis is more than 5° away
+  from vertical.
+- Returning to `SM_IDLE` from another state starts a new calibration.
 
 ```{doxygengroup} lib_attitude
    :content-only:

@@ -168,7 +168,7 @@ Packet types:
      - Health heartbeat (see below)
 ```
 
-`SM_UPDATE` payload (36 bytes):
+`SM_UPDATE` payload (64 bytes):
 
 ```{eval-rst}
 .. list-table::
@@ -201,25 +201,25 @@ Packet types:
      - ``u8``
      - reserved (zero)
    * - 8
-     - 4
-     - ``f32``
+     - 8
+     - ``f64``
      - ``altitude`` (m)
-   * - 12
-     - 4
-     - ``f32``
-     - ``acceleration`` (m/s², total)
    * - 16
-     - 4
-     - ``f32``
-     - ``accel_vert`` (m/s², body-vertical)
-   * - 20
-     - 4
-     - ``f32``
-     - ``velocity`` (m/s)
+     - 8
+     - ``f64``
+     - ``acceleration`` (m/s², total)
    * - 24
-     - 12
-     - ``f32[3]``
-     - ``orientation`` (roll/pitch/yaw, rad)
+     - 8
+     - ``f64``
+     - ``accel_vert`` (m/s², world-vertical, gravity removed)
+   * - 32
+     - 8
+     - ``f64``
+     - ``velocity`` (m/s)
+   * - 40
+     - 24
+     - ``f64[3]``
+     - ``orientation`` (yaw/pitch/roll, degrees)
 ```
 
 `STATUS` payload (8 bytes):
@@ -266,8 +266,11 @@ which limits SM updates only. A sensor counts as ok only if it
 initialised *and* delivered a sample recently, so a sensor that stalls
 after boot also shows up.
 
-At 10 Hz the link runs at roughly 420 B/s, about 44 % of a 9600-baud
-HC-12 air link, leaving headroom for re-tries and other packet types.
+A whole `SM_UPDATE` frame is 70 bytes (64 bytes of payload and 6 bytes of
+framing). At 10 Hz, these frames need 700 B/s, about 73 % of a 9600-baud UART
+(960 B/s with 8N1), before any `STATUS` frames. The state machine usually runs
+much faster than that, so limit the rate with `..._MIN_INTERVAL_MS`. µMeter
+rev. 2 uses 100 ms (10 Hz) for its HC-12.
 
 ## Threading and rate limiting
 
@@ -284,8 +287,8 @@ never blocks:
   frame rather than stalling the SM thread.
 - The worker drains the queue and writes bytes with `uart_poll_out`.
   Keeping it on a low-priority thread (default priority 10) ensures
-  telemetry can never preempt flight-critical threads (sensors and the
-  state machine run at priority 5–6).
+  telemetry can never preempt the flight thread (sensors and state
+  machine, priority 6).
 - Optional rate limiting drops frames before they touch the queue or
   the UART. Useful when the SM tick rate is higher than the air link
   can carry comfortably (the default 0 disables it).
@@ -314,8 +317,8 @@ instances can be tuned independently:
      - Worker thread stack size (bytes).
    * - ``..._THREAD_PRIORITY``
      - 10
-     - Worker thread priority. Keep numerically above flight threads
-       (priority 5) so telemetry never preempts them.
+     - Worker thread priority. Keep numerically above the flight thread
+       (priority 6) so telemetry never preempts them.
 ```
 
 ## Device-tree
@@ -379,9 +382,9 @@ hc12: hc12 {
 Boards that do not mount an HC-12 leave the node disabled (or omit it
 entirely); the `AURORA_TELEMETRY_HC12` symbol is then unselectable
 (`DT_HAS_AUXSPACEEV_HC12_ENABLED` resolves to `n`) and the backend
-is compiled out. The default `sensor_board_v2` DTS ships the node
-`status = "disabled"` so each application opts in explicitly via an
-overlay.
+is compiled out. No board definition contains an HC-12 node. `sensor_board`
+adds one in its overlays for µMeter rev. 2 and the Raspberry Pi Pico bench
+boards. `sensor_board_v2` has none.
 
 ## Provisioning
 
@@ -496,7 +499,7 @@ flow.
 #if defined(CONFIG_AURORA_TELEMETRY)
     struct sm_inputs sm_in;
     sm_get_inputs(&sm_in);
-    (void)telemetry_send_sm_update(state, &sm_in);
+    (void)telemetry_send_sm_update(state, sm_get_type(), &sm_in);
 #endif
 ```
 

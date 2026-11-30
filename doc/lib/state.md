@@ -52,16 +52,65 @@ implementation defines a 9-state flight sequence driven by sensor thresholds.
 State transitions are also driven by sensor thresholds configured via Kconfig
 (boost acceleration, main descent height, apogee timeout, etc.).
 
+(arming)=
+## Arming
+
+The state machine has three arming modes. Exactly one is active, selected by
+the `CONFIG_AURORA_STATE_MACHINE_ARM_SOURCE` choice:
+
+| Mode | Option | What arms the vehicle | What disarms it before liftoff | Used by |
+| --- | --- | --- | --- | --- |
+| Tilt (default) | `CONFIG_AURORA_STATE_MACHINE_ARM_TILT` | Raising it to at least `ARM_ANGLE` | Staying below `DISARM_ANGLE` for `DISARM_ANGLE_SAMPLES` updates | `sensor_board_v2` |
+| Power | `CONFIG_AURORA_STATE_MACHINE_ARM_POWER` | Powering the board | Cutting the power | AUX-Core |
+| RBF | `CONFIG_AURORA_STATE_MACHINE_RBF` | Releasing the {ref}`RBF input <rbf>` | Asserting the RBF input | µMeter |
+
+In every mode, the machine only goes from `IDLE` to `ARMED` once:
+
+- the arming condition of the active mode is met,
+- the flight log is online and not busy with a conversion, and
+- the attitude calibration has finished.
+
+If the log is offline, the machine goes to `ERROR` instead. The two
+orientation thresholds are only used in tilt mode.
+
+```{warning}
+Power mode has **no powered but disarmed state**: the board enters `ARMED` on
+its own as soon as the log is ready and the calibration has finished. In tilt
+mode, orientation is the only interlock, so raising the vehicle has the same
+effect.
+```
+
+### How the application passes the arm signal
+
+`sm_update()` uses `sm_inputs.armed` exactly as the application sets it. It
+does **not** read the RBF input itself. The application has to fill in the
+field with {c:func}`sm_get_armed` on every update, as `sensor_board` does:
+
+```c
+struct sm_inputs inputs = {
+   .armed = sm_get_armed(),
+   /* ... */
+};
+
+sm_update(&inputs);
+```
+
+{c:func}`sm_get_armed` returns:
+
+- **RBF mode:** the debounced state of the RBF input. In flight (`BOOST` to
+  `REDUNDANT`) it always returns armed, so the input cannot disarm the
+  vehicle in the air.
+- **Tilt and power mode:** always armed. In tilt mode, the orientation check
+  inside the state machine is the actual interlock.
+
+As a result, only RBF mode can leave `LANDED` or a held `ERROR` by disarming.
+In the other modes, the board has to be power-cycled.
+
 (rbf)=
 ## Remove Before Flight
 
-The ARM/DISARM signal normally comes from the application, through
-`sm_inputs.armed`. Setting `CONFIG_AURORA_STATE_MACHINE_RBF` takes it from
-hardware instead: the state machine reads the mechanical safety lock (the key
-or shorting plug that is pulled off the rocket on the pad) and substitutes the
-pin for `armed` on every update. Whatever the application writes into that
-field is ignored, so software arming and the physical "is the streamer still
-in?" check can never disagree.
+With `CONFIG_AURORA_STATE_MACHINE_RBF`, the arm signal comes from a mechanical
+safety lock: the key or shorting plug that is pulled off the rocket on the pad.
 
 The GPIO is selected by the `auxspace,rbf` chosen node and follows the usual
 "safe when made" convention:
@@ -94,9 +143,9 @@ only sampled once the contact has been quiet for a full window, so a chattering
 plug cannot arm and disarm the machine repeatedly. Changes are recorded in the
 audit log.
 
-The level is also **not** latched during `sm_init()`, before the interrupt is
-enabled: a board that boots with the interlock already pulled never produces
-an edge and will sit disarmed forever waiting for one. If the pin
+The level is **not** latched the first time `sm_init()` runs after boot. A
+board that boots with the interlock already pulled reports safe until it sees
+an edge, so the plug has to be installed and pulled again to arm it. If the pin
 cannot be brought up at all the interlock reports safe, holding the machine in
 `IDLE` rather than arming on an input it cannot read.
 
@@ -156,8 +205,14 @@ compare fresh limits against timers already started under the old ones, so
 
 With `CONFIG_AURORA_STATE_MACHINE_RETAIN`, the active flight state survives a
 watchdog reset. Without it, a board that reboots mid-flight comes back in
-`IDLE` — a silently disarmed vehicle, with the recovery charges no longer
-going to fire.
+`IDLE`, which is a silently disarmed vehicle.
+
+```{danger}
+**Restoring the state does not mean that the parachutes will deploy
+correctly.** Recovery currently does not restore everything the rest of the
+flight depends on. Do not rely on it for a safe recovery, and read the
+{ref}`known issues <recovery-known-issues>` first.
+```
 
 The record lives in RTC slow memory (`.rtc_noinit`), which the linker marks
 NOLOAD and the startup code does not clear, so it survives the warm reset a
@@ -190,7 +245,7 @@ All of the following must hold, or the machine starts in `IDLE`:
 - it was written by the same state-machine backend (`sm_type`), so swapping
   implementations cannot resurrect a state ID that now means something else,
 - the retained state is not `IDLE`, and
-- the {ref}`RBF interlock <rbf>` reads *removed* when re-sampled.
+- in RBF mode, the {ref}`RBF interlock <rbf>` reads *removed* when re-sampled.
 
 A power-up, a reset button or a debugger attach therefore always lands in
 `IDLE`. That is deliberate: the operator needs a reliable way to reach a
@@ -233,9 +288,60 @@ restore. The flight continues, but degraded, and says so in the log.
 
 ### Flight timers
 
-Timers restart from zero. There is no way to know how long the board was
-absent, so phase timeouts (`TO_A`, `TO_R`) are necessarily generous after a
-recovery rather than wrong in the unsafe direction.
+Timers are not retained, because there is no way to know how long the board
+was absent. The timers for `APOGEE`, `MAIN` and `REDUNDANT` only start on the
+normal transition into that state. Recovery skips that transition, so the
+timer of the recovered state **never starts**. Timers of later states start
+normally. See the known issues below for what this means.
+
+(recovery-known-issues)=
+### Known issues
+
+These issues are **not fixed yet**. They affect boards that use both
+`CONFIG_AURORA_STATE_MACHINE_RETAIN` and `CONFIG_PYRO`, which currently means
+µMeter. AUX-Core also uses recovery, but its current configuration has no
+pyros. Issues 2 and 3 affect its flight states as well.
+
+1. **The pyro channels are not re-armed.** A reset clears the armed flags of
+   the pyro driver and turns its outputs off. `sensor_board` only arms the
+   channels when it enters `ARMED`, so recovering into a later state leaves
+   them unarmed. The driver then rejects the next trigger with `-EACCES`, and
+   the application logs the error without trying again.
+2. **The timer of the recovered state never starts.** A flight recovered in
+   `MAIN` stays there and never reaches `REDUNDANT` or `LANDED`. In `APOGEE`
+   and `REDUNDANT`, only the timeout to `ERROR` is lost. The normal
+   transitions out of these states still work.
+3. **The ground reference is lost.** The barometer uses the first sample after
+   boot as its ground reference. After a reset in the air, altitude therefore
+   restarts near 0 m at the current height. With the default thresholds, a
+   flight recovered in `APOGEE` goes to `MAIN` on its first update, no matter
+   how high it is. A flight recovered earlier can also reach `MAIN` too high.
+   The Kalman filter starts again from zero altitude and velocity as well,
+   which can affect apogee detection.
+
+For µMeter, this has the following effect on the pyro channels:
+
+| Recovered in | Drogue (channel 0) | Main (channel 1) |
+| --- | --- | --- |
+| `ARMED` | Armed again. | Armed again. |
+| `BOOST`, `BURNOUT` | **Does not fire:** the trigger at `APOGEE` is rejected. | Starts charging at `APOGEE`. It may be triggered too early, and before the capacitor is charged. |
+| `APOGEE` | **Does not fire:** the trigger is rejected. | Starts charging, then is triggered almost immediately, probably before the capacitor is charged. |
+| `MAIN` | Not triggered again. | **Does not fire:** the first trigger is rejected. The channel is then charged, but `REDUNDANT` is never reached. |
+| `REDUNDANT` | Not triggered again. | **Does not fire:** the trigger is rejected. |
+
+The table assumes that the sensors work again after the reset and that the
+flight reaches the listed states. It only describes what happens after the
+reset: a charge that fired before it has already been used.
+
+On µMeter, "charging" also arms channel 1, because the board has no
+`cap-gpios`. Both channels share one arm output. **Channel 1 can therefore
+still be armed and charged after landing, including after a recovery in
+`MAIN`.**
+
+A fix has to decide whether a recovered flight may arm its channels again on
+its own, and how to make sure the capacitor is charged before it is triggered.
+Until it has been fixed and tested without live charges, do not treat recovery
+as protection against a failed deployment.
 
 ### Reading the audit log
 
@@ -262,7 +368,7 @@ Enabling `CONFIG_AURORA_STATE_MACHINE_SHELL` registers the
 | Command | Description |
 | --- | --- |
 | `state_machine status` | Print the active state-machine implementation and its current state. |
-| `state_machine transition <STATE>` | Force a transition. The state name completes via tab. Because the state machine exposes no arbitrary setter, this deinitializes and reinitializes the machine, landing it in `IDLE`; a warning is printed when the requested target is not `IDLE`. Ground testing only. |
+| `state_machine transition <STATE>` | **Force the machine into `<STATE>`. This can fire pyro charges.** The state name completes via tab. `IDLE` is applied immediately. Any other state prints a warning and has to be confirmed with `y` (`n` cancels). Ground testing only, with no igniters connected. |
 | `state_machine config` | List the running thresholds next to the compiled-in defaults. |
 | `state_machine config set <NAME> <VALUE>` | Set one threshold, apply it and save the whole set. The name completes via tab and is case-insensitive; out-of-range values are rejected. |
 | `state_machine config default` | Restore the factory (Kconfig) thresholds and save them. |
@@ -281,9 +387,15 @@ Applied and saved
 Valid state names for `transition` are `IDLE`, `ARMED`, `BOOST`,
 `BURNOUT`, `APOGEE`, `MAIN`, `REDUNDANT`, `LANDED` and `ERROR`.
 
-:::{warning}
-`state_machine transition` bypasses normal flight logic and resets the
-machine. Do not use in flight.
+:::{danger}
+`state_machine transition` **really enters the requested state**. It skips all
+flight checks and does not reset the machine or start the timers of the new
+state. The application then reacts as it would in flight. On a board with
+pyros, `ARMED` arms the channels, while `APOGEE`, `MAIN` and `REDUNDANT`
+trigger them. A channel that is already armed **will fire**.
+
+Never use this command with igniters connected, or in flight. Reboot the board
+before using it for a flight.
 :::
 
 ## API Reference

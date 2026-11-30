@@ -8,8 +8,13 @@ vehicle in the air nobody can.
 
 This subsystem resets the board when the kernel stops running.
 It is enabled with `CONFIG_AURORA_WATCHDOG` and pairs with
-{doc}`flight state recovery <state>` so the reset resumes the flight
-rather than rebooting into a disarmed vehicle.
+{doc}`flight state recovery <state>` so the reset resumes the flight state
+rather than rebooting into `IDLE`.
+
+```{danger}
+A recovered flight may **not** deploy its parachutes correctly. See the
+{ref}`known issues of flight state recovery <recovery-known-issues>`.
+```
 
 ## What it supervises
 
@@ -85,6 +90,8 @@ liveness is unsupervised.
 | :----- | :------ | :------ |
 | `CONFIG_AURORA_WATCHDOG_TIMEOUT_MS` | 2000 | How long the feeder may go unscheduled before the board resets |
 | `CONFIG_AURORA_WATCHDOG_FEED_INTERVAL_MS` | 500 | How often the feeder feeds the channel |
+| `CONFIG_AURORA_WATCHDOG_HW_TIMEOUT_MS` | 1000 | ESP32 only: how long the hardware watchdog may go unfed before its first stage triggers. The SoC is reset after twice this time |
+| `CONFIG_AURORA_WATCHDOG_BREADCRUMB` | y | Keep a small record of the last feeds and sensor activity in RTC memory and log it on the next boot. It survives a warm reset, but not a power cycle |
 | `CONFIG_AURORA_WATCHDOG_PRIORITY` | 10 | Feeder thread priority |
 | `CONFIG_AURORA_WATCHDOG_STACK_SIZE` | 1024 | Feeder thread stack |
 

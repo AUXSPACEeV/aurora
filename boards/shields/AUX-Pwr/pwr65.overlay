@@ -17,9 +17,10 @@
 		ngpios = <8>;
 	};
 
-	ina219_0: ina219@81 {
+	/* A0 is tied to +3V3 and A1 to GND. */
+	ina219_0: ina219@41 {
 		compatible = "ti,ina219";
-		reg = <0x81>;
+		reg = <0x41>;
 		lsb-microamp = <100>;
 		shunt-milliohm = <150>;
 	};

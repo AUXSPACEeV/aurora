@@ -19,7 +19,9 @@ device).
 :::{warning}
 **Experimental on ESP32-S3: it can freeze the flight computer.**
 
-On the ESP32-S3 boards (`micrometer`), keeping a BLE connection open
+This was observed on µMeter (`micrometer`). **AUX-Core (`core65`) also has an
+ESP32-S3 and the pad link enabled, so assume that it is affected too**, even
+though this has not been confirmed. Keeping a BLE connection open
 and streaming live data on the notify path can, after anywhere from a
 few seconds to a few minutes, make the whole flight computer
 **freeze**: it stops responding to everything, including the USB console,
@@ -188,9 +190,10 @@ register remain `0` until the sensor source is wired up.
 Every characteristic supports *read*: the central asks once and gets the
 current value. The characteristics marked "read, notify" also support
 *notify*: the central writes "1" to the characteristic's CCC descriptor
-and then receives a push every time the rocket updates the snapshot.
-Notifications are cheaper than polling at the same rate and arrive
-immediately on each update.
+and then receives the latest values. The rocket sends at most one batch of
+notifications every 100 ms, and pauses them for a while if sending fails.
+Updates in between are not sent, but reads always return the latest
+snapshot. Notifications are cheaper than polling at the same rate.
 
 ### Board capabilities
 
@@ -629,11 +632,11 @@ The mode is selectable from the command line:
 
 - `--mode notify` (default): subscribe to state, computed kinematics,
   and any sensor characteristics enabled by boardcap. The rocket pushes
-  a notification on every SM tick. Lowest latency, highest radio traffic.
+  at most one batch of notifications every 100 ms. Highest radio traffic.
 - `--mode poll --interval 1.0`: skip notifications and `read` the
   characteristics on a timer. The central drives the cadence; the
   rocket never pushes. Use this for a low-rate status display where
-  every SM-tick update would be wasted.
+  ten updates per second would be wasted.
 - `--duration` caps how long the script stays connected (default
   60 s).
 

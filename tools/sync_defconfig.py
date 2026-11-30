@@ -6,8 +6,13 @@
 """
 Merge defconfig into a board-specific config file.
 
-Walks build/zephyr/kconfig/defconfig line by line and produces a merged
-<project>/boards/<board>.conf that:
+Walks the minimal config saved by menuconfig (press D) line by line and
+produces a merged <project>/boards/<board>.conf. The minimal config is read
+from one of these files:
+  - build/<project>/zephyr/kconfig/defconfig (with --sysbuild)
+  - build/zephyr/kconfig/defconfig (without --sysbuild)
+
+The merged file:
   - follows defconfig's ordering and structure
   - removes any entry already covered by <project>/prj.conf (overhead cleanup)
   - uses the existing board.conf value for keys that are already there
@@ -50,12 +55,23 @@ def main() -> None:
 
     board = args.board.replace("/", "_")
 
-    defconfig_path = AURORA_ROOT / 'build' / 'zephyr' / 'kconfig' / 'defconfig'
+    build_dir = AURORA_ROOT / 'build'
+    candidates = [
+        build_dir / args.project / 'zephyr' / 'kconfig' / 'defconfig',  # sysbuild
+        build_dir / 'zephyr' / 'kconfig' / 'defconfig',
+    ]
+    found = [path for path in candidates if path.exists()]
     prj_conf_path  = AURORA_ROOT / args.project / 'prj.conf'
     board_conf_path = AURORA_ROOT / args.project / 'boards' / f'{board}.conf'
 
-    if not defconfig_path.exists():
-        sys.exit(f'Error: defconfig not found at {defconfig_path}')
+    if not found:
+        searched = '\n  '.join(str(path) for path in candidates)
+        sys.exit('Error: defconfig not found. Press D in menuconfig to save it.\n'
+                 f'Searched:\n  {searched}')
+    if len(found) > 1:
+        sys.exit('Error: found more than one defconfig. Rebuild with -p and save it again.\n  '
+                 + '\n  '.join(str(path) for path in found))
+    defconfig_path = found[0]
     if not prj_conf_path.exists():
         sys.exit(f'Error: prj.conf not found at {prj_conf_path}')
 

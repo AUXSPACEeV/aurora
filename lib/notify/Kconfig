@@ -62,8 +62,8 @@ config AURORA_NOTIFY_BUZZER_THREAD_PRIORITY
 	help
 	  Zephyr priority of the buzzer worker thread. Lower numerical
 	  values are higher priority; keep this numerically above
-	  flight-critical threads (sensors, state machine — priority 5)
-	  so notifications never preempt them.
+	  the flight thread (sensors and state machine, priority 6) so
+	  notifications never preempt it.
 
 endif # AURORA_NOTIFY_BUZZER
 

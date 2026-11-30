@@ -16,8 +16,8 @@ The library fans out every call to all enabled backends.
   not stall the caller (typically the state-machine task).
   See [Buzzer Patterns] and [Threading and Queueing].
 - **PWM LED** (`CONFIG_AURORA_NOTIFY_LED`): drives an LED via PWM
-  to signal boot, state changes, and errors. LED does not blink when data logger
-  is disabled. See [LED Patterns].
+  to signal boot, calibration completion, state changes, and errors. It does
+  not depend on the data logger. See [LED Patterns].
 
 ## Notification Patterns
 
@@ -50,13 +50,13 @@ node in lockstep (same pattern on all LEDs). Brightness is 100%
 
 | Event / State | Pattern | Meaning |
 | --- | --- | --- |
-| Boot | Solid ON for 500 ms, then OFF | System powered up and notification stack initialised. |
-| Calibration started | *(not handled)* | The LED backend does not implement `on_calibration_start`; the `IDLE` blink already covers this phase. Use the buzzer cue. |
-| Calibration complete | Single 50 ms flash | IMU calibration finished, rocket ready to arm. |
-| State → `IDLE` | Blink 50 ms ON / 450 ms OFF (short pulse, ~2 Hz) | Safe, disarmed. IMU bias calibration runs in the background here; pyros are **not** yet live. |
+| Boot | Solid ON for 500 ms, then OFF | System powered up and notification stack initialised. The LED then **stays off** until the next event in this table. The initial `IDLE` state is not signalled. |
+| Calibration started | *(not handled)* | The LED backend does not implement `on_calibration_start`; the LED does not change. Use the buzzer cue. |
+| Calibration complete | Single 50 ms flash, then OFF | IMU calibration finished, rocket ready to arm. This also ends an ongoing `IDLE` blink, so the LED **stays off** until the next event. |
+| State → `IDLE` | Blink 50 ms ON / 450 ms OFF (short pulse, ~2 Hz) | The machine **returned** to `IDLE` from another state, e.g. after disarming. The blink ends when calibration completes. The pyro channels are disarmed, but **their capacitors can still be charged**. |
 | State → `ARMED` | Blink 200 ms ON / 200 ms OFF (even, ~2.5 Hz) | Calibrated and awaiting launch detection. **Pyros live.** |
-| State → `LANDED` | Blink 400 ms ON / 100 ms OFF (long pulse, ~2 Hz) | Flight complete, rocket on ground. Safe to recover. |
-| State → `ERROR` | Solid ON | Unrecoverable error. Service required. |
+| State → `LANDED` | Blink 400 ms ON / 100 ms OFF (long pulse, ~2 Hz) | Flight complete, rocket on ground. **This does not mean that the rocket is safe:** the pyro channels are not disarmed in this state. |
+| State → `ERROR` or error event | Solid ON | `sensor_board` holds this state if the flight log is offline. After an apogee or redundant timeout, it returns to `IDLE` right away, so the LED changes to the `IDLE` blink. |
 | Any other state transition | All LEDs OFF | In-flight states (`BOOST`, `BURNOUT`, `APOGEE`, `MAIN`, `REDUNDANT`) are silent on the LED to save power and avoid optical noise during flight. |
 | Powerfail (loss) | All LEDs OFF; subsequent state/error events suppressed | Power dropped below threshold; backend is muted until recovery to conserve the backup rail. |
 | Powerfail (recover) | LEDs resume normal behaviour on the next event | Main power restored. |
@@ -85,7 +85,7 @@ pattern.
 | Boot | 4000 Hz tone for 500 ms | System powered up. |
 | Calibration started | Two 1000 Hz beeps of 100 ms, separated by a 100 ms gap | The stationary IMU calibration window has begun accumulating (during `IDLE`). Same pitch as the "Calibration complete" tone below so both read as "calibration" by ear, with the rhythm distinguishing them (two short = started, one long = done); deliberately low against the 4000 Hz boot jingle that precedes it in the normal power-on flow. Fires once per calibration cycle — the window restarts the attitude tracker performs on motion are silent. |
 | Calibration complete | 1000 Hz tone for 500 ms | IMU calibration finished (runs in the background during `IDLE`), rocket ready to arm. When arming is requested and calibration is already done, this is immediately followed by the `ARMED` beep below. |
-| State → `IDLE` | 500 Hz tone for 50 ms (low, short chirp) | Safe, disarmed. |
+| State → `IDLE` | 500 Hz tone for 50 ms (low, short chirp) | Returned to `IDLE` and disarmed. Pyro capacitors can still be charged. |
 | State → `ARMED` | 2000 Hz tone for 200 ms (mid, clear beep — higher/longer than the "Calibration complete" tone above so the two are distinguishable by ear) | Calibrated. **Pyros live.** |
 | State → `APOGEE` | 3000 Hz tone for 300 ms (high, longer beep) | Apogee detected, drogue event triggered. |
 | State → `MAIN` | 2500 Hz tone for 300 ms (mid-high, longer beep) | Main parachute deployment event. |
@@ -111,7 +111,8 @@ has exactly one buzzer.
 
 | State | LED | Buzzer |
 | --- | --- | --- |
-| `IDLE` | Short blink (50 / 450 ms) | 500 Hz · 50 ms |
+| `IDLE` (after boot) | Off, except for a 50 ms flash when calibration completes | Calibration tones only |
+| `IDLE` (returned to) | Short blink (50 / 450 ms), off once calibration completes | 500 Hz · 50 ms |
 | `ARMED` | Even blink (200 / 200 ms) | 2000 Hz · 200 ms |
 | `BOOST` | Off | Silent |
 | `BURNOUT` | Off | Silent |
@@ -140,7 +141,7 @@ FIFO event queue:
 
 - Calls from the state-machine task return immediately (they only
   enqueue an event), so blocking tone sequences (up to ~600 ms for
-  the error pattern) never stall the 10 Hz state machine.
+  the error pattern) never stall the state machine.
 - Events are played in FIFO order. Important sequencing — notably
   stopping the `LANDED` melody before a new tone — is preserved
   because the worker thread runs `pwm_melody_stop` and the
@@ -156,7 +157,7 @@ Tunables (under `AURORA_NOTIFY_BUZZER`):
 | --- | --- | --- |
 | `AURORA_NOTIFY_BUZZER_QUEUE_SIZE` | 16 | Maximum queued events before overflow drops. |
 | `AURORA_NOTIFY_BUZZER_STACK_SIZE` | 1024 | Worker thread stack size (bytes). |
-| `AURORA_NOTIFY_BUZZER_THREAD_PRIORITY` | 10 | Worker thread priority. Keep numerically above flight threads (priority 5) so notifications never preempt them. |
+| `AURORA_NOTIFY_BUZZER_THREAD_PRIORITY` | 10 | Worker thread priority. Keep numerically above the flight thread (priority 6) so notifications never preempt them. |
 
 **LED backend** does not need a dedicated thread: blinking is
 delegated to Zephyr's `pwm-leds` driver (software timer), and the

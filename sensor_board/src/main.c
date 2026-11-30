@@ -678,9 +678,10 @@ void state_machine_task(void *, void *, void *)
 	 * outright.  log_resume_flight_after_reset() covers just the airborne
 	 * states, where a fresh log is what the flight needs.
 	 *
-	 * handle_pyro() stays excluded and still owes an audit of its own: it
-	 * seeds pyro_state to SM_IDLE, so a recovery into APOGEE/MAIN/
-	 * REDUNDANT re-fires a channel on the loop's first pass.
+	 * FIXME: handle_pyro() stays excluded, and nothing re-arms the pyro
+	 * channels.  The reset cleared the driver's armed flags, so after a
+	 * recovery past ARMED the next trigger is rejected (-EACCES) and that
+	 * charge does not fire.  See "Known issues" in doc/lib/state.md.
 	 */
 	if (sm_retain_recovered()) {
 		enum sm_state resumed = sm_get_state();

@@ -55,9 +55,10 @@ config AURORA_STATE_MACHINE_RBF
 	  streamer, key or shorting plug - on the GPIO selected by the
 	  auxspace,rbf dt chosen node, instead of from orientation.
 	  The line is asserted while the interlock is installed (safe); the
-	  vehicle counts as armed once it is pulled.  The pin overrides
-	  sm_inputs.armed on every update and the orientation gate (ARM_ANGLE
-	  / DISARM_ANGLE) is not applied in this mode.
+	  vehicle counts as armed once it is pulled.  The application has to
+	  pass sm_get_armed() as sm_inputs.armed on every update; sm_update()
+	  does not read the pin itself.  The orientation gate (ARM_ANGLE /
+	  DISARM_ANGLE) is not applied in this mode.
 
 endchoice
 

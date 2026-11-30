@@ -29,7 +29,7 @@ define that alias — currently {doc}`AUX-Core
 | Device | I2C address | Node |
 |---|---|---|
 | TCA9534 GPIO expander | `0x20` | `tca9534_0` |
-| INA219 current/power monitor | `0x81` | `ina219_0` |
+| INA219 current/power monitor | `0x41` (A0 = +3V3, A1 = GND) | `ina219_0` |
 
 # Usage
 

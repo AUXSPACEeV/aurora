@@ -42,6 +42,31 @@ SPI-attached card, uses a faster and better barometer, adds a dedicated
 "Remove Before Flight"-pin for launch-safety and a divider on the battery
 that feeds voltage telemetry.
 
+## Arming and Pyro Safety
+
+µMeter uses the {ref}`RBF arming mode <rbf>`, but the input differs between
+the revisions:
+
+| Revision | RBF input | Safe | Armed |
+|:---------|:----------|:-----|:------|
+| 1 | BOOT button (GPIO0) | Button held down | Button released, after it has been pressed once since boot |
+| 2 | Dedicated RBF pin (GPIO38) | Plug installed | Plug pulled while the board is running |
+
+```{danger}
+**Revision 1 has no remove-before-flight plug.** It starts out safe, but
+pressing and releasing the BOOT button **arms it**. It cannot be locked in the
+safe state: before liftoff, only holding the button or turning off the power
+keeps it safe.
+```
+
+```{danger}
+`pyro secure` **does not short the pyro channels or discharge the capacitor**
+on either revision, because µMeter has no `short-gpios`. Both channels share
+one arm output, so both have to be secured or disarmed to stop charging. Treat
+the capacitor as charged until you have measured that it is not. See
+{ref}`Securing a channel <pyro-secure>`.
+```
+
 ## Supported Features
 
 ```{zephyr:board-supported-hw}

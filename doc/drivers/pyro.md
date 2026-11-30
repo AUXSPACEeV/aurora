@@ -9,7 +9,7 @@ There is also a `pyro-shell` integration for interactive pyro testing.
 | Option | Default | Description |
 | --- | --- | --- |
 | `CONFIG_PYRO_INIT_PRIORITY` | 80 | Kernel init priority for pyro driver instances. |
-| `PYRO_SHELL` | n | Activate the shell integration for pyro drivers. |
+| `CONFIG_PYRO_SHELL` | y | Activate the shell integration for pyro drivers. Needs `CONFIG_PYRO` and `CONFIG_SHELL`, and is **on by default** when both are enabled. |
 
 ## Shell Commands
 
@@ -26,7 +26,7 @@ index.
 | `pyro arm <device> <channel>` | Arm a pyro channel. |
 | `pyro disarm <device> <channel>` | Disarm a pyro channel. |
 | `pyro trigger <device> <channel>` | Fire a pyro channel. The channel must be armed. |
-| `pyro secure <device> <channel>` | Secure (short) a pyro channel to safely dissipate stored charge. |
+| `pyro secure <device> <channel>` | Turn off the trigger and disarm a channel. It is only shorted on boards with `short-gpios`, see {ref}`Securing a channel <pyro-secure>`. |
 | `pyro sense <device> <channel>` | Read the sense-ADC of a channel (mV). |
 | `pyro cap <device> <channel>` | Read the firing-capacitor voltage of a channel (mV). |
 
@@ -35,6 +35,36 @@ index.
 command with igniters disconnected or in an explicitly safe test
 configuration.
 :::
+
+(pyro-secure)=
+## Securing a Channel
+
+`pyro secure` and {c:func}`pyro_secure` do the following for one channel:
+
+1. Turn off the trigger output.
+2. Turn off the charge output, if the board has `cap-gpios`.
+3. Short the channel, **only if the board has `short-gpios`**.
+4. Disarm the channel. If all channels share one arm output, it is only turned
+   off once **no channel** is armed anymore.
+
+No board in this repository currently defines `short-gpios`.
+
+```{danger}
+**On µMeter, `pyro secure` does not short the channel or discharge the
+capacitor**, even though the shell prints `secured (shorted)`. It only turns
+off the trigger and disarms the channel.
+
+Both µMeter channels also share one arm output. Securing one channel does
+**not** stop charging while the other one is still armed, so always secure
+both:
+
+    pyro secure pyro_0 0
+    pyro secure pyro_0 1
+
+Even then, the capacitor can still be charged. The same is true for
+`pyro disarm` and for returning to `IDLE`. Treat the board as charged until
+you have measured that it is not.
+```
 
 ## API-Reference
 
