@@ -7,8 +7,7 @@ ground support.
 {doc}`AUX-Tel </boards/auxspace/AUX-Tel/stm32wl/doc/tel65>` is an example board
 that runs abby and sits in the AUX-Stack somewhere next to a brain board and
 owns the long-range link, so `Abby` is a bridge rather than a flight computer.
-It moves telemetry frames between the stack data connector's UART and the
-LoRa radio.
+It moves telemetry frames between the stack data connector and the LoRa radio.
 
 It runs no state machine, reads no sensors and makes no flight decisions.
 {doc}`sensor_board <sensor_board>` does all of that.
@@ -20,8 +19,8 @@ two AUX-Tel boards flashed with one each are the two ends of a link:
 
 | Role | Direction | Where it runs |
 |---|---|---|
-| `ABBY_ROLE_RELAY` (default) | stack UART in => LoRa out | On the vehicle, next to a brain board |
-| `ABBY_ROLE_RECEIVE` | LoRa in => stack UART out | On the ground |
+| `ABBY_ROLE_RELAY` (default) | stack in => LoRa out | On the vehicle, next to a brain board |
+| `ABBY_ROLE_RECEIVE` | LoRa in => stack out | On the ground |
 
 In the receive role every packet that validates is written to the stack
 connector's transport, so whatever is attached there (e.g. a brain board, a
@@ -43,7 +42,7 @@ parameters so two boards can be compared at a glance.
 
 ## Architecture
 
-Each transport owns a file: `link.c` is the stack connector UART,
+Each transport owns a file: `link.c` is the stack connector,
 `downlink.c` is the radio. Each is a source in one role and a sink in the
 other, so the role only decides which way frames flow between them.
 
@@ -56,20 +55,15 @@ include CAN.
 
 ### Relay role
 
-This example shows sending via UART: two threads, one slot between them.
+Abby as a relay uses two threads, one slot between them.
 
-```text
-  stack connector UART            LoRa
-  (LPUART1, 115200 8N1)           (Daphnis-I sub-GHz)
-          |                               ^
-          v                               |
-   [UART ISR] -> ring buffer -> [link thread]        [radio thread]
-                                    |                      ^
-                                parse frame,                |
-                                check CRC  --> newest-frame slot
+(abby-relay-diagram)=
+
+```{image} /img/abby_relay.drawio.svg
+:alt: abby-relay
 ```
 
-`link.c` drains the UART from its interrupt into a ring buffer and
+`link.c` drains the stack connector from its interrupt into a ring buffer and
 reassembles frames in a worker thread. `downlink.c` transmits. Between them
 sits a **single frame slot, not a queue**: if a frame is already waiting
 when a newer one arrives, the older one is dropped. A telemetry downlink
@@ -79,22 +73,21 @@ happens.
 
 ### Receive role
 
-One thread, and no buffering at all (UART example).
+One thread, and no buffering at all:
 
-```text
-            LoRa                  stack connector UART
-  (Daphnis-I sub-GHz)             (LPUART1, 115200 8N1)
-          |                               ^
-          v                               |
-   [radio thread] -- validate frame --> write out
+(abby-receive-diagram)=
+
+```{image} /img/abby_receiver.drawio.svg
+:alt: abby-receiver
+
 ```
 
 A LoRa packet carries its own boundaries, so there is no byte stream to
 resynchronise and no partial frame to reassemble: a received packet either
 is a frame or is not one. The worker blocks in `lora_recv()`, validates
 what arrives with `telemetry_wire_validate()`, and writes it straight out
-of the UART. About 6 ms for a 70-byte frame at 115200 baud. Packets
-arriving during that write are missed, which costs nothing in practice
+to the output transport. About 6 ms for a 70-byte frame at 115200 baud.
+Packets arriving during that write are missed, which costs nothing in practice
 because the duty-cycle budget at the far end puts seconds between them.
 
 There is no duty cycle on listening, so none of the budgeting below
@@ -172,7 +165,7 @@ A factory module needs unlocking before its first flash; see
 {doc}`the board doc </boards/auxspace/AUX-Tel/stm32wl/doc/tel65>`.
 
 Console and shell come out on the J5 debug header (USART1), deliberately
-separate from the stack UART that carries the frames.
+separate from the stack UART that may carry the frames.
 
 ### Proving a board on its own
 
@@ -204,7 +197,7 @@ and the duty-cycle path without any of the stack wiring. Note that
 `frames accepted` stays at zero: `abby test` bypasses the parser by
 design, so it proves the output and says nothing about the input.
 
-In the receive role the same command writes to the stack UART instead, so
+In the receive role the same command writes to the stack bus instead, so
 a USB-serial adapter on the connector's RXD pin shows the frame bytes
 without anything being on the air.
 
@@ -217,21 +210,25 @@ runs down. That is the budget working, not a fault.
 
 ### Proving the two halves together
 
-Two AUX-Tel boards, one of each role, is a complete self-test - and the
-only one that exercises the RF front end in both directions:
+Two AUX-Tel boards, one of each role, is a complete self-test:
 
 ```text
-board A (relay)                    board B (receive)
-uart:~$ abby test                  uart:~$ abby status
-                                   role              : receive (LoRa -> stack UART)
-                                   lora radio (in):
-                                     frames received : 1
-                                     rejected        : 0
-                                     recv errors     : 0
-                                     last RSSI       : -41 dBm
-                                     last SNR        : 9 dB
-                                   stack link (out):
-                                     frames written  : 1
+board A (relay)
+uart:~$ abby test
+```
+
+```text
+board B (receive)
+uart:~$ abby status
+   role              : receive (LoRa -> stack UART)
+   lora radio (in):
+     frames received : 1
+     rejected        : 0
+     recv errors     : 0
+     last RSSI       : -41 dBm
+     last SNR        : 9 dB
+   stack link (out):
+     frames written  : 1
 ```
 
 If board A reports `frames sent` but board B reports nothing at all, the
