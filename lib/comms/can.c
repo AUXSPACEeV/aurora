@@ -213,7 +213,7 @@ int can_send_imu_msg(struct imu_data *imu) {
 
 /**
  * @brief Handles receving data. Currently just transforms the data back to
- * sensors values and logs them.
+ * sensors values and logs them for test purposes.
  *
  * @param dev
  * @param frame
@@ -221,6 +221,9 @@ int can_send_imu_msg(struct imu_data *imu) {
  */
 static void can_rx_callback(const struct device *dev, struct can_frame *frame,
                             void *user_data) {
+  ARG_UNUSED(dev);
+  ARG_UNUSED(user_data)
+
   LOG_INF("RX ID: 0x%03x, DLC: %d", frame->id, frame->dlc);
 
   switch (frame->id) {
