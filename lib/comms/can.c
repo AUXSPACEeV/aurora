@@ -289,7 +289,7 @@ int register_can_receiver() {
 }
 
 int can_send_voltage() {
-  // TODO
+  // TODO #241
   return 0;
 }
 int can_send_state(enum sm_state state) {

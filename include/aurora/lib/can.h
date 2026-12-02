@@ -19,7 +19,10 @@
 /**
  * @brief Data structure for sending baro data.
  *
- * carries the temperature in the format XXYY, where XX are the whole number and
+ * CAN can only send 8 bytes of data in one message, which would be exactly one sensor value.
+ * Therefore converting to custom structs with less accuracy, but we can send all sensor values in one message.
+ *
+ * Carries the temperature in the format XXYY, where XX are the whole number and
  * YY the decimals. The pressure is in the format XXYYY.
  */
 struct __packed can_payload_baro {
@@ -30,7 +33,10 @@ struct __packed can_payload_baro {
 /**
  * @brief Data structure for sending imu data (gyro and accel).
  *
- * carries the measurement data from the IMU, either accelerometer or gyroscope
+ * CAN can only send 8 bytes of data in one message, which would be exactly one sensor value.
+ * Therefore converting to custom structs with less accuracy, but we can send all sensor values in one message.
+ *
+ * Carries the measurement data from the IMU, either accelerometer or gyroscope
  * reading for the x, y and z axes. The negative bits indicate which values are
  * negative. 0b00000100 -> x is negative. The format for the x, y and z values
  * is XXYY, where XX are the whole numbers and YY the decimals.
@@ -73,6 +79,7 @@ int can_send_baro_msg(struct baro_data *baro);
 /**
  * @brief Sends the voltage over the CAN bus.
  *
+ * Currently just a dummy, see #241 and 206
  * @retval see can_send()
  */
 int can_send_voltage();
