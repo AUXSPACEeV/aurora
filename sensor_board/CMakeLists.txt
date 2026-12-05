@@ -6,8 +6,9 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-# TODO: Exclude zephyr from SCA since it produces false positives
-# set(ZEPHYR_SCA_VARIANT gcc)
+# Static analysis of aurora code only (not Zephyr): build with
+# -DAURORA_GCC_ANALYZER=1 -DUSE_CCACHE=0, or use scripts/sca/run_gcc_analyzer.sh.
+# See cmake/gcc_analyzer.cmake.
 
 # Make application-local snippets (e.g. ./snippets/sim) discoverable by
 # `west build -S <name>` and twister's SNIPPET= extra_args.

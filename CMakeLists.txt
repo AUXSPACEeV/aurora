@@ -11,5 +11,8 @@ zephyr_syscall_include_directories(include)
 
 zephyr_include_directories(include)
 
+# Optional GCC static analyzer for aurora code (-DAURORA_GCC_ANALYZER=1)
+include(cmake/gcc_analyzer.cmake)
+
 add_subdirectory(drivers)
 add_subdirectory(lib)
