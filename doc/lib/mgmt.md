@@ -22,7 +22,7 @@ MCUmgr groups can reset the board (`os reset`), and later ones will replace
 the firmware or write files.
 None of that may reach a vehicle that is armed or in the air.
 One hook sees every SMP request before its handler runs. It refuses every
-**write**, in any group, with `MGMT_ERR_EBADSTATE` (rc 9) unless the
+**write**, in any group, with `MGMT_ERR_EBADSTATE` (rc 6) unless the
 state machine is:
 
 - in `IDLE`, or
@@ -81,7 +81,7 @@ show them:
 | rc | Meaning |
 |----|---------|
 | 3 (`EINVAL`) | Malformed request, or neither `values` nor `defaults` given. |
-| 9 (`EBADSTATE`) | Refused by the flight lock, or not in `IDLE`. |
+| 6 (`EBADSTATE`) | Refused by the flight lock, or not in `IDLE`. |
 
 Errors specific to the group come back as `err: {group, rc}` with the
 `rc` values from `enum aurora_mgmt_err`. The two field errors also name
