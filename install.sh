@@ -62,8 +62,9 @@ Usage:
 
 Set up everything that is needed to build AURORA without a container:
 
-  1. System packages (Debian, Ubuntu and Fedora). Asks for your password with
-     sudo, but only if packages are missing.
+  1. System packages (Debian, Ubuntu, Fedora and distros based on Fedora,
+     e.g. Nobara). Asks for your password with sudo, but only if packages are
+     missing.
   2. A Python virtual environment with west in
      $VENV
   3. The Zephyr workspace in
@@ -122,18 +123,28 @@ function run_as_root() {
 
 # Set DISTRO to debian, fedora, or unsupported.
 function detect_distro() {
-    local ids=""
+    local ids="" platform=""
 
     if [ -r /etc/os-release ]; then
         # shellcheck source=/dev/null
         ids="$(. /etc/os-release && echo "$ID $ID_LIKE")"
+        # shellcheck source=/dev/null
+        platform="$(. /etc/os-release && echo "$PLATFORM_ID")"
     fi
 
     # Not every distro that is similar to Fedora has all of the packages, e.g.
-    # RHEL, so only Fedora itself is accepted.
+    # RHEL. Fedora and the distros that are built on its repositories, e.g.
+    # Nobara, have a PLATFORM_ID like platform:f44. RHEL and its clones have
+    # platform:el9, so they are not accepted.
     case " $ids " in
         *" debian "* | *" ubuntu "*) DISTRO="debian" ;;
         " fedora "*) DISTRO="fedora" ;;
+        *" fedora "*)
+            case "$platform" in
+                platform:f[0-9]*) DISTRO="fedora" ;;
+                *) DISTRO="unsupported" ;;
+            esac
+            ;;
         *) DISTRO="unsupported" ;;
     esac
 }
@@ -458,9 +469,9 @@ fi
 # Everything that can be checked is checked before the first change
 detect_distro
 if [ "$INSTALL_PACKAGES" = "1" ] && [ "$DISTRO" = "unsupported" ]; then
-    die "Only Debian, Ubuntu and Fedora are supported. Install the packages" \
-        "listed in README.md yourself and use --skip-packages, or use the" \
-        "container."
+    die "Only Debian, Ubuntu, Fedora and distros based on Fedora are" \
+        "supported. Install the packages listed in README.md yourself and use" \
+        "--skip-packages, or use the container."
 fi
 
 # Otherwise, it is installed with the system packages
