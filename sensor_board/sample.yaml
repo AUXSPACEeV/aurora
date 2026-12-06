@@ -11,6 +11,7 @@ common:
   build_only: true
   modules:
     - fatfs
+    - zcbor
 tests:
   app.native_sim.replay:
     build_only: false

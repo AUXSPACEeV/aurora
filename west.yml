@@ -28,3 +28,4 @@ manifest:
           - mcuboot    # required as bootloader for ESP32
           - mbedtls       # required by BT host crypto (pad_link / BLE)
           - tf-psa-crypto # PSA crypto provider used by mbedtls
+          - zcbor         # CBOR codec required by MCUmgr (SMP)
