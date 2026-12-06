@@ -30,3 +30,8 @@ add_subdirectory_ifdef(CONFIG_AURORA_WATCHDOG watchdog)
 
 # pad link (BLE status server on launchrail)
 add_subdirectory_ifdef(CONFIG_AURORA_PAD_LINK pad_link)
+
+# MCUmgr: flight lock for SMP writes + aurora command group
+if(CONFIG_AURORA_MGMT_FLIGHT_LOCK)
+    add_subdirectory(mgmt)
+endif()

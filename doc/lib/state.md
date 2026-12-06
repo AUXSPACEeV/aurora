@@ -197,6 +197,9 @@ Without the chosen node (or with `CONFIG_AURORA_STATE_MACHINE_CONFIG_STORE`
 disabled) the thresholds still change at runtime, but the shell warns that
 the change is lost on reboot.
 
+Ground tools read and write the same thresholds over SMP, see
+{ref}`MCUmgr management <mgmt>`.
+
 Thresholds can only be changed in `IDLE`. Swapping one mid-flight would
 compare fresh limits against timers already started under the old ones, so
 `sm_set_thresholds()` returns `-EBUSY` outside `IDLE`.

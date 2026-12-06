@@ -1,0 +1,48 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+
+if MCUMGR && AURORA_STATE_MACHINE
+
+config AURORA_MGMT_FLIGHT_LOCK
+	bool
+	default y
+	select MCUMGR_MGMT_NOTIFICATION_HOOKS
+	select MCUMGR_SMP_COMMAND_STATUS_HOOKS
+	help
+	  Refuse every SMP write - in any group, including "os reset", image
+	  upload or file writes - unless the vehicle is in IDLE or has
+	  landed.  Reads still pass.  Not user-selectable: any build with
+	  MCUmgr and the state machine gets it, so a management command can
+	  never reach an armed or flying vehicle.
+
+config AURORA_MGMT
+	bool "Aurora MCUmgr group"
+	select MCUMGR_SMP_CBOR_MIN_DECODING_LEVEL_3
+	select MCUMGR_SMP_CBOR_MIN_DECODING_LEVEL_4 if ZCBOR_CANONICAL
+	select MCUMGR_SMP_CBOR_MIN_ENCODING_LEVEL_2
+	select MCUMGR_SMP_CBOR_MIN_ENCODING_LEVEL_3 if ZCBOR_CANONICAL
+	help
+	  SMP command group for the state machine status and the flight
+	  thresholds, so a ground tool can read and change them without the
+	  shell.  See include/aurora/lib/mgmt.h for the commands.
+
+	  The threshold_info response is about 1 KiB, so
+	  MCUMGR_TRANSPORT_NETBUF_SIZE needs to be at least 1536.
+
+if AURORA_MGMT
+
+config AURORA_MGMT_GROUP_ID
+	int "SMP group ID"
+	default 64
+	range 64 65535
+	help
+	  SMP group the aurora commands are registered under.  64 is the
+	  first ID MCUmgr leaves to applications (MGMT_GROUP_ID_PERUSER).
+
+endif # AURORA_MGMT
+
+module = AURORA_MGMT
+module-str = AURORA_MGMT
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # MCUMGR && AURORA_STATE_MACHINE

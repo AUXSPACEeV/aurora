@@ -1,0 +1,100 @@
+/**
+ * @file flight_lock.c
+ * @brief Keep SMP writes away from an armed or flying vehicle.
+ *
+ * MCUmgr ships groups that can reset the board ("os reset"), replace the
+ * firmware (img) or write files (fs).  Any of those reaching an armed or
+ * flying vehicle - a bench cable left on the umbilical, a ground tool
+ * replaying a queued command - would cost the flight or the recovery.
+ *
+ * Instead of hooking every group separately (and silently missing the next
+ * one somebody enables), a single MGMT_EVT_OP_CMD_RECV hook sees every
+ * request before its handler runs, and turns away every write while the
+ * state machine is not on the ground and safe.  Reads always pass: they are
+ * what a ground station needs to watch the vehicle.
+ *
+ * Copyright (c) 2026 Auxspace e.V.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/logging/log.h>
+/* os_mgmt.h uses BIT() without including it. */
+#include <zephyr/sys/util.h>
+#include <zephyr/mgmt/mcumgr/grp/os_mgmt/os_mgmt.h>
+#include <zephyr/mgmt/mcumgr/mgmt/callbacks.h>
+#include <zephyr/mgmt/mcumgr/mgmt/handlers.h>
+#include <zephyr/mgmt/mcumgr/mgmt/mgmt.h>
+
+#include <aurora/lib/mgmt.h>
+#include <aurora/lib/state/state.h>
+
+LOG_MODULE_REGISTER(aurora_mgmt, CONFIG_AURORA_MGMT_LOG_LEVEL);
+
+/* aurora_mgmt_writable - see mgmt.h */
+bool aurora_mgmt_writable(void)
+{
+	enum sm_state state = sm_get_state();
+
+	if (state == SM_IDLE) {
+		return true;
+	}
+
+	/* Landed, expressed through the backend-agnostic predicates: neither
+	 * on the pad nor in flight leaves the terminal states, and of those
+	 * only SM_ERROR may have been entered mid-flight.
+	 */
+	return !sm_on_pad() && !sm_inflight() && state != SM_ERROR;
+}
+
+/** @brief Writes that are harmless in any state. */
+static bool write_always_allowed(uint16_t group, uint8_t id)
+{
+	/* "os echo" is a write by protocol, but only a connectivity check. */
+	return group == MGMT_GROUP_ID_OS && id == OS_MGMT_ID_ECHO;
+}
+
+static enum mgmt_cb_return flight_lock_cb(uint32_t event,
+					  enum mgmt_cb_return prev_status,
+					  int32_t *rc, uint16_t *group,
+					  bool *abort_more, void *data,
+					  size_t data_size)
+{
+	const struct mgmt_evt_op_cmd_arg *cmd = data;
+
+	ARG_UNUSED(group);
+	ARG_UNUSED(abort_more);
+
+	if (event != MGMT_EVT_OP_CMD_RECV || prev_status != MGMT_CB_OK ||
+	    data_size != sizeof(*cmd)) {
+		return MGMT_CB_OK;
+	}
+
+	if (cmd->op != MGMT_OP_WRITE ||
+	    write_always_allowed(cmd->group, cmd->id) ||
+	    aurora_mgmt_writable()) {
+		return MGMT_CB_OK;
+	}
+
+	LOG_WRN("refused SMP write (group %u, id %u) in %s",
+		cmd->group, cmd->id, sm_state_str(sm_get_state()));
+
+	/* abort_more stays false: other hooks may still want to see the
+	 * request, and the first error reported wins anyway.
+	 */
+	*rc = MGMT_ERR_EBADSTATE;
+
+	return MGMT_CB_ERROR_RC;
+}
+
+static struct mgmt_callback flight_lock = {
+	.callback = flight_lock_cb,
+	.event_id = MGMT_EVT_OP_CMD_RECV,
+};
+
+static void flight_lock_register(void)
+{
+	mgmt_callback_register(&flight_lock);
+}
+
+MCUMGR_HANDLER_DEFINE(aurora_flight_lock, flight_lock_register);
