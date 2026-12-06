@@ -21,6 +21,7 @@
 		auxspace,mag = &lis3mdl0;
 		auxspace,haccel = &lsm6dsv320x0;
 		auxspace,disk-led = &sd_activity_led;
+		zephyr,console = &uart0;
 	};
 
 	fstab {
