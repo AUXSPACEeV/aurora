@@ -80,6 +80,7 @@ show them:
 
 | rc | Meaning |
 |----|---------|
+| 1 (`EUNKNOWN`) | The state machine rejected the thresholds for an unexpected reason. |
 | 3 (`EINVAL`) | Malformed request, or neither `values` nor `defaults` given. |
 | 6 (`EBADSTATE`) | Refused by the flight lock, or not in `IDLE`. |
 
@@ -89,6 +90,7 @@ the field under `field`:
 
 | err.rc | Name | Meaning |
 |--------|------|---------|
+| 1 | `UNKNOWN` | Reserved catch-all (MCUmgr convention); not sent by the current firmware. |
 | 2 | `FIELD_UNKNOWN` | No threshold has this name. |
 | 3 | `FIELD_RANGE` | Value outside the field's `min`/`max`. |
 | 4 | `STORE_FAILED` | Applied, but writing the store failed. |
