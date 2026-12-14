@@ -384,6 +384,12 @@ static const struct mgmt_handler aurora_mgmt_handlers[] = {
 		.mh_write = NULL,
 	},
 #endif
+#if defined(CONFIG_AURORA_MGMT_FILES)
+	[AURORA_MGMT_ID_FILES] = {
+		.mh_read = aurora_mgmt_files_read,
+		.mh_write = NULL,
+	},
+#endif
 };
 
 static struct mgmt_group aurora_mgmt_group = {
