@@ -99,6 +99,21 @@ int baro_init(const struct device *dev);
 int baro_set_reference(double ref_kpa);
 
 /**
+ * @brief Read the ground-level reference pressure.
+ *
+ * On the pad this is still being tracked onto ambient; once the vehicle has
+ * left the pad it is the value frozen at liftoff, which every in-flight
+ * altitude is relative to.
+ *
+ * @param ref_kpa Receives the reference pressure in kilopascals.
+ *
+ * @retval 0 on success.
+ * @retval -EINVAL if @p ref_kpa is NULL.
+ * @retval -ENODATA if no sample has seeded the reference yet.
+ */
+int baro_get_reference(double *ref_kpa);
+
+/**
  * @brief Convert a pressure reading to altitude AGL.
  *
  * Uses the hypsometric formula (ISA troposphere model) against the ground

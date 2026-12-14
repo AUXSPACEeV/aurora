@@ -399,6 +399,21 @@ int baro_set_reference(double ref_kpa)
 	return 0;
 }
 
+/* baro_get_reference – see baro.h */
+int baro_get_reference(double *ref_kpa)
+{
+	if (ref_kpa == NULL)
+		return -EINVAL;
+
+	double ref = ref_pressure_kpa;
+
+	if (ref <= 0.0)
+		return -ENODATA;
+
+	*ref_kpa = ref;
+	return 0;
+}
+
 /* baro_sensor_value_to_altitude – see baro.h */
 int baro_sensor_value_to_altitude(const struct sensor_value *press, double *altitude_out)
 {

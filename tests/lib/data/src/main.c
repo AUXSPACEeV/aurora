@@ -1224,6 +1224,76 @@ ZTEST(data_logger_convert, test_bin_to_csv_meta)
 }
 
 /**
+ * @brief Frames left by an earlier boot's flight do not hide the new one.
+ *
+ * A flight armed late after boot used to get a larger uptime-based
+ * flight_id than a flight armed early after the next boot, so the
+ * converter's highest-id scan picked the stale frames past the new flight's
+ * end.  Plant such a frame in the last slot and check the new flight wins.
+ */
+ZTEST(data_logger_convert, test_convert_skips_stale_flight)
+{
+	static uint8_t stale[CONFIG_DATA_LOGGER_BIN_FRAME_SIZE];
+	const struct flash_area *fa;
+	char buf[1024];
+
+	memset(stale, 0xFF, sizeof(stale));
+
+	struct aurora_bin_frame_header *h =
+		(struct aurora_bin_frame_header *)stale;
+	struct aurora_bin_record *rec =
+		(struct aurora_bin_record *)(stale + sizeof(*h));
+
+	memcpy(h->magic, AURORA_BIN_FRAME_MAGIC, sizeof(h->magic));
+	h->version    = AURORA_BIN_VERSION;
+	h->flags      = 0;
+	h->reserved1  = 0;
+	h->seq        = 7;
+	h->flight_id  = 1000000000000000ULL; /* ~11.6 days of uptime in ns */
+	h->base_ts_ns = 0;
+	rec->type          = (uint8_t)AURORA_DATA_BARO;
+	rec->channel_count = 2;
+	rec->ts_delta_us   = 0;
+	rec->reserved      = 0;
+	rec->channels[0].val1 = 99;
+	rec->channels[0].val2 = 0;
+	rec->channels[1].val1 = 100000;
+	rec->channels[1].val2 = 0;
+
+	zassert_ok(flash_area_open(RT_FLIGHT_LOG_ID, &fa), NULL);
+	zassert_ok(flash_area_write(fa, fa->fa_size - sizeof(stale), stale,
+				    sizeof(stale)), NULL);
+	flash_area_close(fa);
+
+	struct datapoint dp = {
+		.timestamp_ns  = 1234ULL,
+		.type          = AURORA_DATA_BARO,
+		.channel_count = 2,
+		.channels = {
+			{.val1 = 25, .val2 = 500000},
+			{.val1 = 101500, .val2 = 0},
+		},
+	};
+
+	zassert_ok(data_logger_init(&rt_logger, "rt",
+				    &data_logger_bin_formatter), NULL);
+	zassert_ok(data_logger_start(&rt_logger), NULL);
+	zassert_ok(data_logger_write(&rt_logger, &dp), NULL);
+	zassert_ok(data_logger_close(&rt_logger), NULL);
+
+	zassert_ok(data_logger_convert(&data_logger_csv_formatter,
+				       RT_CSV_PATH), NULL);
+
+	int n = read_file(RT_CSV_PATH, buf, sizeof(buf));
+
+	zassert_true(n > 0, NULL);
+	zassert_not_null(strstr(buf, "25.500000"),
+			 "The new flight must be converted:\n%s", buf);
+	zassert_is_null(strstr(buf, "99.000000"),
+			"The stale flight must not be:\n%s", buf);
+}
+
+/**
  * @brief Conversion of a freshly-erased partition produces a header-only
  *        CSV (no records) and returns success.
  */
@@ -1320,8 +1390,8 @@ ZTEST(data_logger_flash, test_flash_frame_layout)
 	zassert_equal(h->version, AURORA_BIN_VERSION,
 		      "Frame version must match AURORA_BIN_VERSION");
 	zassert_equal(h->seq, 0U, "First frame seq must be 0");
-	zassert_not_equal(h->flight_id, 0ULL,
-			  "flight_id must be initialised to a non-zero uptime");
+	zassert_equal(h->flight_id, 1ULL,
+		      "The first flight on an erased ring must be flight 1");
 
 	const struct aurora_bin_record *rec =
 		(const struct aurora_bin_record *)(frame +
@@ -1410,6 +1480,37 @@ ZTEST(data_logger_flash, test_flash_single_instance)
 				    &data_logger_bin_formatter),
 		   "Reopen after close must succeed");
 	zassert_ok(data_logger_close(&second), NULL);
+}
+
+/**
+ * @brief Each flight gets the next flight_id after the highest on flash,
+ *        whatever the uptime at arming.
+ */
+ZTEST(data_logger_flash, test_flash_flight_id_counts_up)
+{
+	uint8_t frame[BIN_FRAME_BYTES];
+	const struct aurora_bin_frame_header *h =
+		(const struct aurora_bin_frame_header *)frame;
+	struct datapoint dp = {
+		.timestamp_ns  = 1ULL,
+		.type          = AURORA_DATA_BARO,
+		.channel_count = 1,
+		.channels = {{.val1 = 1, .val2 = 0}},
+	};
+
+	for (uint64_t want = 1; want <= 3; want++) {
+		zassert_ok(data_logger_init(&flash_logger, "cnt",
+					    &data_logger_bin_formatter), NULL);
+		zassert_ok(data_logger_start(&flash_logger), NULL);
+		zassert_ok(data_logger_write(&flash_logger, &dp), NULL);
+		zassert_ok(data_logger_close(&flash_logger), NULL);
+		memset(&flash_logger, 0, sizeof(flash_logger));
+
+		zassert_ok(flash_read_frame(0, frame, sizeof(frame)), NULL);
+		zassert_equal(h->flight_id, want, "flight %llu got id %llu",
+			      (unsigned long long)want,
+			      (unsigned long long)h->flight_id);
+	}
 }
 
 /**
