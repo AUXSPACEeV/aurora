@@ -10,8 +10,11 @@
  * Instead of hooking every group separately (and silently missing the next
  * one somebody enables), a single MGMT_EVT_OP_CMD_RECV hook sees every
  * request before its handler runs, and turns away every write while the
- * state machine is not on the ground and safe.  Reads always pass: they are
- * what a ground station needs to watch the vehicle.
+ * state machine is not on the ground and safe.  Reads pass, as they are
+ * what a ground station needs to watch the vehicle, except reads of the SD
+ * card: those compete with the flight logger for the card, and a stalled
+ * write costs flight data.  Checking every request, not only the first of
+ * a download, also stops a download that is running when the vehicle arms.
  *
  * Copyright (c) 2026 Auxspace e.V.
  *
@@ -47,6 +50,20 @@ bool aurora_mgmt_writable(void)
 	return !sm_on_pad() && !sm_inflight() && state != SM_ERROR;
 }
 
+/** @brief Requests that read the SD card, which the flight logger needs for itself. */
+static bool reads_card(uint16_t group, uint8_t id)
+{
+#if defined(CONFIG_AURORA_MGMT_FILES)
+	if (group == AURORA_MGMT_GROUP_ID && id == AURORA_MGMT_ID_FILES) {
+		return true;
+	}
+#endif /* CONFIG_AURORA_MGMT_FILES */
+
+	ARG_UNUSED(id);
+
+	return group == MGMT_GROUP_ID_FS;
+}
+
 /** @brief Writes that are harmless in any state. */
 static bool write_always_allowed(uint16_t group, uint8_t id)
 {
@@ -70,14 +87,15 @@ static enum mgmt_cb_return flight_lock_cb(uint32_t event,
 		return MGMT_CB_OK;
 	}
 
-	if (cmd->op != MGMT_OP_WRITE ||
-	    write_always_allowed(cmd->group, cmd->id) ||
-	    aurora_mgmt_writable()) {
+	bool locked = reads_card(cmd->group, cmd->id) ||
+		      (cmd->op == MGMT_OP_WRITE && !write_always_allowed(cmd->group, cmd->id));
+
+	if (!locked || aurora_mgmt_writable()) {
 		return MGMT_CB_OK;
 	}
 
-	LOG_WRN("refused SMP write (group %u, id %u) in %s",
-		cmd->group, cmd->id, sm_state_str(sm_get_state()));
+	LOG_WRN("refused SMP request (group %u, id %u, op %u) in %s",
+		cmd->group, cmd->id, cmd->op, sm_state_str(sm_get_state()));
 
 	/* abort_more stays false: other hooks may still want to see the
 	 * request, and the first error reported wins anyway.

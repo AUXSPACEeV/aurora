@@ -47,6 +47,40 @@ config AURORA_MGMT_SENSORS
 	  samples and the state machine inputs (aurora command 3).  Sources
 	  that are not built in, or have not delivered yet, are left out.
 
+config AURORA_MGMT_FILES
+	bool "Log file access"
+	default y
+	depends on MCUMGR_GRP_FS
+	select MCUMGR_GRP_FS_FILE_ACCESS_HOOK
+	help
+	  Read-only access to the log directories over SMP: the aurora
+	  "files" command lists them, and MCUmgr's file group (fs_mgmt)
+	  downloads from them.  Every other path, and every upload, is
+	  refused.  Like all SD card access over SMP, both only work while
+	  the vehicle is on the ground (see AURORA_MGMT_FLIGHT_LOCK).
+
+if AURORA_MGMT_FILES
+
+config AURORA_MGMT_FILES_DATA_DIR
+	string "Flight log directory"
+	default DATA_LOGGER_BASE_PATH if DATA_LOGGER
+	help
+	  Directory of the binary flight logs.  Empty: not exposed.
+
+config AURORA_MGMT_FILES_AUDIT_DIR
+	string "State machine audit directory"
+	default AURORA_STATE_MACHINE_AUDIT_BASE_PATH if AURORA_STATE_MACHINE_AUDIT
+	help
+	  Directory of the state machine audit files.  Empty: not exposed.
+
+config AURORA_MGMT_FILES_LOG_DIR
+	string "Text log directory"
+	default LOG_BACKEND_FS_DIR if LOG_BACKEND_FS
+	help
+	  Directory of the file log backend.  Empty: not exposed.
+
+endif # AURORA_MGMT_FILES
+
 endif # AURORA_MGMT
 
 module = AURORA_MGMT

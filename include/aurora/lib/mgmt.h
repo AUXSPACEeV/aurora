@@ -33,6 +33,10 @@
  * - threshold_info (read): name, unit, desc, min, max, default per field.
  * - sensors (read): uptime_ms and the latest imu, baro, flight and vbat
  *   samples, each with its age_ms; integers in thousandths of the unit.
+ * - files (read): without dir, the log directories as dirs; with dir (and
+ *   start), up to one response of its files as files: [{name, size}],
+ *   plus next when more follow.  The files themselves are downloaded with
+ *   MCUmgr's file group.
  *
  * A thresholds write is all-or-nothing: every name and range is checked
  * before anything is applied.  It starts from the running set, or from the
@@ -49,6 +53,7 @@ enum aurora_mgmt_id {
 	AURORA_MGMT_ID_THRESHOLDS = 1,     /**< Read / write the thresholds. */
 	AURORA_MGMT_ID_THRESHOLD_INFO = 2, /**< Names, units and limits. */
 	AURORA_MGMT_ID_SENSORS = 3,        /**< Latest sample of every source. */
+	AURORA_MGMT_ID_FILES = 4,          /**< List the log directories. */
 };
 
 /**
@@ -79,6 +84,17 @@ enum aurora_mgmt_err {
  * @return True if the flight lock lets SMP writes through.
  */
 bool aurora_mgmt_writable(void);
+
+/**
+ * @brief Whether SMP may read @p path.
+ *
+ * True for a file directly inside one of the exposed log directories
+ * (CONFIG_AURORA_MGMT_FILES_*_DIR), false for anything else.
+ *
+ * @param path Absolute path, as given to fs_open().
+ * @return True if the path may be read.
+ */
+bool aurora_mgmt_file_readable(const char *path);
 
 /** @} */
 
