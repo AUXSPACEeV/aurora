@@ -16,14 +16,17 @@
 
 #include <zcbor_decode.h>
 #include <zcbor_encode.h>
+#include <zephyr/fs/fs.h>
 /* os_mgmt.h uses BIT() without including it. */
 #include <zephyr/sys/util.h>
 #include <zephyr/mgmt/mcumgr/grp/os_mgmt/os_mgmt.h>
+#include <zephyr/mgmt/mcumgr/grp/fs_mgmt/fs_mgmt.h>
 #include <zephyr/mgmt/mcumgr/mgmt/mgmt.h>
 #include <zephyr/mgmt/mcumgr/smp/smp.h>
 #include <zephyr/mgmt/mcumgr/transport/smp_dummy.h>
 #include <zephyr/net_buf.h>
 #include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/ztest.h>
 
 #include <aurora/lib/baro.h>
@@ -81,6 +84,22 @@ struct rsp {
 	bool calibrated;
 	int64_t vbat_age, voltage;
 	size_t n_nil;
+
+	/* files */
+	size_t n_dirs;
+	char dirs[4][24];
+	size_t n_files;
+	char names[64][48];
+	uint64_t sizes[64];
+	bool has_next;
+	uint32_t next;
+
+	/* fs_mgmt */
+	bool has_off, has_len;
+	uint64_t off, len;
+	size_t data_len;
+	uint8_t data[2048];
+	uint32_t crc;
 };
 
 static uint8_t seq;
@@ -237,6 +256,50 @@ static bool decode_nums(zcbor_state_t *zsd, struct rsp *r,
 	return ok && zcbor_map_end_decode(zsd);
 }
 
+static bool decode_dirs(zcbor_state_t *zsd, struct rsp *r)
+{
+	bool ok = zcbor_list_start_decode(zsd);
+
+	while (ok && !zcbor_array_at_end(zsd)) {
+		struct zcbor_string s;
+
+		ok = zcbor_tstr_decode(zsd, &s);
+		if (ok && r->n_dirs < ARRAY_SIZE(r->dirs)) {
+			copy_tstr(r->dirs[r->n_dirs++], sizeof(r->dirs[0]), &s);
+		}
+	}
+
+	return ok && zcbor_list_end_decode(zsd);
+}
+
+static bool decode_files(zcbor_state_t *zsd, struct rsp *r)
+{
+	bool ok = zcbor_list_start_decode(zsd);
+
+	while (ok && !zcbor_array_at_end(zsd)) {
+		size_t i = r->n_files++;
+
+		zassert_true(i < ARRAY_SIZE(r->names), "too many entries");
+		ok = zcbor_map_start_decode(zsd);
+		while (ok && !zcbor_array_at_end(zsd)) {
+			struct zcbor_string key, s;
+
+			ok = zcbor_tstr_decode(zsd, &key);
+			if (ok && key_is(&key, "name")) {
+				ok = zcbor_tstr_decode(zsd, &s);
+				copy_tstr(r->names[i], sizeof(r->names[0]), &s);
+			} else if (ok && key_is(&key, "size")) {
+				ok = zcbor_uint64_decode(zsd, &r->sizes[i]);
+			} else if (ok) {
+				zassert_unreachable("unexpected key %.*s", (int)key.len, key.value);
+			}
+		}
+		ok = ok && zcbor_map_end_decode(zsd);
+	}
+
+	return ok && zcbor_list_end_decode(zsd);
+}
+
 static void parse(const struct net_buf *nb, struct rsp *r)
 {
 	bool ok;
@@ -320,6 +383,26 @@ static void parse(const struct net_buf *nb, struct rsp *r)
 
 			ok = decode_nums(zsd, r, k, ARRAY_SIZE(k));
 			r->has_vbat = true;
+		} else if (key_is(&key, "dirs")) {
+			ok = decode_dirs(zsd, r);
+		} else if (key_is(&key, "files")) {
+			ok = decode_files(zsd, r);
+		} else if (key_is(&key, "next")) {
+			ok = zcbor_uint32_decode(zsd, &r->next);
+			r->has_next = true;
+		} else if (key_is(&key, "off")) {
+			ok = zcbor_uint64_decode(zsd, &r->off);
+			r->has_off = true;
+		} else if (key_is(&key, "len")) {
+			ok = zcbor_uint64_decode(zsd, &r->len);
+			r->has_len = true;
+		} else if (key_is(&key, "data")) {
+			ok = zcbor_bstr_decode(zsd, &s);
+			zassert_true(s.len <= sizeof(r->data));
+			memcpy(r->data, s.value, s.len);
+			r->data_len = s.len;
+		} else if (key_is(&key, "output")) {
+			ok = zcbor_uint32_decode(zsd, &r->crc);
 		} else if (key_is(&key, "r")) {
 			ok = zcbor_any_skip(zsd, NULL);
 			r->has_echo = true;
@@ -823,4 +906,308 @@ ZTEST(aurora_mgmt, test_sensors_readable_in_flight)
 
 	zassert_false(r.has_rc || r.has_err);
 	zassert_true(r.has_flight);
+}
+
+/*-----------------------------------------------------------
+ * files and fs_mgmt
+ *----------------------------------------------------------*/
+
+#define DATA_DIR CONFIG_AURORA_MGMT_FILES_DATA_DIR
+#define AUDIT_DIR CONFIG_AURORA_MGMT_FILES_AUDIT_DIR
+#define BIG_FILE DATA_DIR "/flight_0.bin"
+#define BIG_SIZE 5000
+#define N_LONG 30
+
+static uint8_t pattern(size_t i)
+{
+	return (uint8_t)(i * 7U + (i >> 8));
+}
+
+static void write_file(const char *path, size_t size)
+{
+	struct fs_file_t f;
+
+	fs_file_t_init(&f);
+	zassert_ok(fs_open(&f, path, FS_O_CREATE | FS_O_WRITE));
+	for (size_t i = 0; i < size; i++) {
+		uint8_t b = pattern(i);
+
+		zassert_equal(fs_write(&f, &b, 1), 1);
+	}
+	zassert_ok(fs_close(&f));
+}
+
+/** @brief One big file plus N_LONG with long names, so listings need pages. */
+static void *files_setup(void)
+{
+	static bool done;
+	char path[96];
+
+	if (done) {
+		return NULL;
+	}
+
+	zassert_ok(fs_mkdir(DATA_DIR));
+	write_file(BIG_FILE, BIG_SIZE);
+	for (int i = 0; i < N_LONG; i++) {
+		snprintf(path, sizeof(path), "%s/a_rather_long_log_file_name_%02d.bin", DATA_DIR, i);
+		write_file(path, i);
+	}
+	zassert_ok(fs_mkdir(DATA_DIR "/subdir"));
+	done = true;
+
+	return NULL;
+}
+
+/** @brief files request; NULL @p dir lists the directories, -1 omits start. */
+static void files_read(const char *dir, int32_t start, struct rsp *r)
+{
+	uint8_t buf[128];
+	bool ok;
+
+	ZCBOR_STATE_E(zse, 1, buf, sizeof(buf), 0);
+
+	ok = zcbor_map_start_encode(zse, 2);
+	if (dir != NULL) {
+		ok = ok && zcbor_tstr_put_lit(zse, "dir") && zcbor_tstr_put_term(zse, dir, 64);
+	}
+	if (start >= 0) {
+		ok = ok && zcbor_tstr_put_lit(zse, "start") && zcbor_uint32_put(zse, start);
+	}
+	ok = ok && zcbor_map_end_encode(zse, 2);
+	zassert_true(ok, "request encoding failed");
+
+	smp_xfer(MGMT_OP_READ, AURORA_MGMT_GROUP_ID, AURORA_MGMT_ID_FILES, buf,
+		 zse->payload - buf, r);
+}
+
+/** @brief fs_mgmt request with a name, an offset and an optional CRC type. */
+static void fs_req(uint8_t op, uint8_t id, const char *name, int64_t off, bool crc,
+		   struct rsp *r)
+{
+	uint8_t buf[160];
+	bool ok;
+
+	ZCBOR_STATE_E(zse, 1, buf, sizeof(buf), 0);
+
+	ok = zcbor_map_start_encode(zse, 4) && zcbor_tstr_put_lit(zse, "name") &&
+	     zcbor_tstr_put_term(zse, name, 96);
+	if (off >= 0) {
+		ok = ok && zcbor_tstr_put_lit(zse, "off") && zcbor_uint64_put(zse, off);
+	}
+	if (crc) {
+		ok = ok && zcbor_tstr_put_lit(zse, "type") && zcbor_tstr_put_lit(zse, "crc32");
+	}
+	if (op == MGMT_OP_WRITE) {
+		static const uint8_t payload[4] = { 1, 2, 3, 4 };
+
+		ok = ok && zcbor_tstr_put_lit(zse, "data") &&
+		     zcbor_bstr_encode_ptr(zse, payload, sizeof(payload)) &&
+		     zcbor_tstr_put_lit(zse, "len") && zcbor_uint32_put(zse, sizeof(payload));
+	}
+	ok = ok && zcbor_map_end_encode(zse, 4);
+	zassert_true(ok);
+
+	smp_xfer(op, MGMT_GROUP_ID_FS, id, buf, zse->payload - buf, r);
+}
+
+static void download(const char *name, int64_t off, struct rsp *r)
+{
+	fs_req(MGMT_OP_READ, FS_MGMT_ID_FILE, name, off, false, r);
+}
+
+ZTEST(aurora_mgmt, test_files_lists_dirs)
+{
+	struct rsp r;
+
+	files_setup();
+	files_read(NULL, -1, &r);
+
+	zassert_false(r.has_rc || r.has_err);
+	/* The log directory is not configured in this test, so not listed. */
+	zassert_equal(r.n_dirs, 2);
+	zassert_str_equal(r.dirs[0], DATA_DIR);
+	zassert_str_equal(r.dirs[1], AUDIT_DIR);
+}
+
+ZTEST(aurora_mgmt, test_files_pages_cover_dir_once)
+{
+	static struct rsp r;
+	bool seen[N_LONG + 1] = { false };
+	size_t total = 0;
+	int pages = 0;
+	int32_t start = 0;
+
+	files_setup();
+	do {
+		files_read(DATA_DIR, start, &r);
+		zassert_false(r.has_rc || r.has_err, "rc %d", r.rc);
+		pages++;
+
+		for (size_t i = 0; i < r.n_files; i++) {
+			int n;
+
+			if (strcmp(r.names[i], "flight_0.bin") == 0) {
+				zassert_equal(r.sizes[i], BIG_SIZE);
+				n = N_LONG;
+			} else {
+				zassert_equal(sscanf(r.names[i], "a_rather_long_log_file_name_%d.bin",
+						     &n), 1, "unexpected %s", r.names[i]);
+				zassert_equal(r.sizes[i], n);
+			}
+			zassert_false(seen[n], "%s listed twice", r.names[i]);
+			seen[n] = true;
+			total++;
+		}
+		start = r.next;
+	} while (r.has_next);
+
+	/* Every file once, the subdirectory never, and it took pages. */
+	zassert_equal(total, N_LONG + 1);
+	zassert_true(pages > 1, "%d page(s)", pages);
+}
+
+ZTEST(aurora_mgmt, test_files_missing_dir_is_empty)
+{
+	struct rsp r;
+
+	files_read(AUDIT_DIR, -1, &r);
+
+	zassert_false(r.has_rc || r.has_err);
+	zassert_equal(r.n_files, 0);
+	zassert_false(r.has_next);
+}
+
+ZTEST(aurora_mgmt, test_files_other_dir_denied)
+{
+	struct rsp r;
+
+	files_read("/RAM:", -1, &r);
+	zassert_equal(r.rc, MGMT_ERR_EACCESSDENIED);
+
+	files_read(DATA_DIR "/subdir", -1, &r);
+	zassert_equal(r.rc, MGMT_ERR_EACCESSDENIED);
+}
+
+ZTEST(aurora_mgmt, test_download_whole_file)
+{
+	static struct rsp r;
+	uint64_t off = 0;
+	uint64_t len = 0;
+	int chunks = 0;
+
+	files_setup();
+	do {
+		download(BIG_FILE, off, &r);
+		zassert_false(r.has_rc || r.has_err, "rc %d at %llu", r.rc, off);
+		zassert_equal(r.off, off);
+		if (off == 0) {
+			zassert_true(r.has_len);
+			len = r.len;
+		}
+		zassert_true(r.data_len > 0);
+		for (size_t i = 0; i < r.data_len; i++) {
+			zassert_equal(r.data[i], pattern(off + i), "byte %llu", off + i);
+		}
+		off += r.data_len;
+		chunks++;
+	} while (off < len);
+
+	zassert_equal(len, BIG_SIZE);
+	zassert_true(chunks > 1);
+}
+
+ZTEST(aurora_mgmt, test_download_status_and_crc)
+{
+	static uint8_t content[BIG_SIZE];
+	struct rsp r;
+
+	files_setup();
+	for (size_t i = 0; i < BIG_SIZE; i++) {
+		content[i] = pattern(i);
+	}
+
+	fs_req(MGMT_OP_READ, FS_MGMT_ID_STAT, BIG_FILE, -1, false, &r);
+	zassert_false(r.has_rc || r.has_err);
+	zassert_equal(r.len, BIG_SIZE);
+
+	fs_req(MGMT_OP_READ, FS_MGMT_ID_HASH_CHECKSUM, BIG_FILE, -1, true, &r);
+	zassert_false(r.has_rc || r.has_err, "rc %d", r.rc);
+	zassert_equal(r.crc, crc32_ieee(content, sizeof(content)));
+}
+
+ZTEST(aurora_mgmt, test_download_outside_dirs_denied)
+{
+	static const char *const paths[] = {
+		"/RAM:/secret.bin",
+		DATA_DIR,
+		DATA_DIR "/subdir/x.bin",
+		DATA_DIR "/../DATA/flight_0.bin",
+		DATA_DIR "/..",
+		DATA_DIR "/",
+	};
+	struct rsp r;
+
+	files_setup();
+	for (size_t i = 0; i < ARRAY_SIZE(paths); i++) {
+		download(paths[i], 0, &r);
+		zassert_equal(r.rc, MGMT_ERR_EACCESSDENIED, "%s: rc %d", paths[i], r.rc);
+
+		fs_req(MGMT_OP_READ, FS_MGMT_ID_STAT, paths[i], -1, false, &r);
+		zassert_equal(r.rc, MGMT_ERR_EACCESSDENIED, "%s: stat rc %d", paths[i], r.rc);
+	}
+}
+
+ZTEST(aurora_mgmt, test_upload_denied)
+{
+	struct fs_dirent st;
+	struct rsp r;
+
+	fs_req(MGMT_OP_WRITE, FS_MGMT_ID_FILE, DATA_DIR "/new.bin", 0, false, &r);
+
+	zassert_equal(r.rc, MGMT_ERR_EACCESSDENIED);
+	zassert_equal(fs_stat(DATA_DIR "/new.bin", &st), -ENOENT);
+}
+
+ZTEST(aurora_mgmt, test_lock_refuses_card_reads_when_armed)
+{
+	struct rsp r;
+
+	files_setup();
+	sm_update_force(SM_ARMED);
+
+	files_read(NULL, -1, &r);
+	zassert_equal(r.rc, MGMT_ERR_EBADSTATE, "files rc %d", r.rc);
+
+	download(BIG_FILE, 0, &r);
+	zassert_equal(r.rc, MGMT_ERR_EBADSTATE, "download rc %d", r.rc);
+
+	fs_req(MGMT_OP_READ, FS_MGMT_ID_STAT, BIG_FILE, -1, false, &r);
+	zassert_equal(r.rc, MGMT_ERR_EBADSTATE, "stat rc %d", r.rc);
+}
+
+ZTEST(aurora_mgmt, test_lock_stops_running_download)
+{
+	static struct rsp r;
+
+	files_setup();
+	download(BIG_FILE, 0, &r);
+	zassert_false(r.has_rc || r.has_err);
+
+	sm_update_force(SM_ARMED);
+	download(BIG_FILE, r.data_len, &r);
+
+	zassert_equal(r.rc, MGMT_ERR_EBADSTATE);
+}
+
+ZTEST(aurora_mgmt, test_lock_allows_card_reads_after_landing)
+{
+	struct rsp r;
+
+	files_setup();
+	sm_update_force(SM_LANDED);
+
+	files_read(DATA_DIR, -1, &r);
+	zassert_false(r.has_rc || r.has_err, "rc %d", r.rc);
+	zassert_true(r.n_files > 0);
 }

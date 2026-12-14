@@ -3,12 +3,31 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * One sim-flash erase block (1 KiB on qemu_x86) reserved for the flight
- * threshold store, mirroring the single page reserved on real hardware.
+ * threshold store, mirroring the single page reserved on real hardware,
+ * and a FAT RAM disk standing in for the SD card of the log download tests.
  */
 
 / {
 	chosen {
 		auxspace,sm-config = &sm_config;
+	};
+
+	ramdisk0 {
+		compatible = "zephyr,ram-disk";
+		disk-name = "RAM";
+		sector-size = <512>;
+		sector-count = <256>;
+	};
+
+	fstab {
+		compatible = "zephyr,fstab";
+
+		ram_fatfs: ram_fatfs {
+			compatible = "zephyr,fstab,fatfs";
+			mount-point = "/RAM:";
+			automount;
+			disk-access;
+		};
 	};
 };
 

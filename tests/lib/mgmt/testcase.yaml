@@ -1,6 +1,7 @@
 common:
   modules:
     - zcbor
+    - fatfs
 tests:
   aurora.lib.mgmt:
     integration_platforms:
