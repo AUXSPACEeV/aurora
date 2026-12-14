@@ -67,6 +67,7 @@ static bool values_decode(zcbor_state_t *zsd, void *arg)
 	const struct sm_config_field *fields;
 	size_t count;
 
+	/* Base of the field table */
 	fields = sm_config_fields(&count);
 
 	if (!zcbor_map_start_decode(zsd)) {
@@ -79,17 +80,23 @@ static bool values_decode(zcbor_state_t *zsd, void *arg)
 		char name[NAME_MAX_LEN];
 		int32_t value;
 
+		/* A non-string name or non-integer value fails the decode */
 		if (!zcbor_tstr_decode(zsd, &key) ||
 		    !zcbor_int32_decode(zsd, &value)) {
 			return false;
 		}
 
+		/* CBOR strings are not NUL-terminated */
 		if (key.len < sizeof(name)) {
 			memcpy(name, key.value, key.len);
 			name[key.len] = '\0';
 			field = sm_config_field_find(name);
 		}
 
+		/* Keep decoding past an unknown name, so the map is consumed
+		 * cleanly.
+		 * Only the first one is reported.
+		 */
 		if (field == NULL) {
 			if (!req->unknown) {
 				size_t len = MIN(key.len, sizeof(req->unknown_name) - 1);
@@ -103,10 +110,12 @@ static bool values_decode(zcbor_state_t *zsd, void *arg)
 
 		size_t i = field - fields;
 
+		/* @c given is a 32-bit mask. */
 		if (i >= MAX_FIELDS) {
 			return false;
 		}
 
+		/* When a name is given twice the last value wins */
 		req->value[i] = value;
 		req->given |= BIT(i);
 	}
@@ -202,6 +211,9 @@ static int thresholds_write(struct smp_streamer *ctxt)
 	size_t count;
 	int rc;
 
+	/* All three keys are optional.
+	 * Top-level keys not listed here are ignored.
+	 */
 	struct zcbor_map_decode_key_val decode[] = {
 		ZCBOR_MAP_DECODE_KEY_DECODER("values", values_decode, &req),
 		ZCBOR_MAP_DECODE_KEY_DECODER("defaults", zcbor_bool_decode, &defaults),
@@ -218,17 +230,24 @@ static int thresholds_write(struct smp_streamer *ctxt)
 		return MGMT_ERR_EINVAL;
 	}
 
+	/* Every check up to sm_set_thresholds() works on the local copy, so
+	 * a rejected write leaves the running thresholds untouched.
+	 */
 	if (req.unknown) {
 		return field_error(zse, AURORA_MGMT_ERR_FIELD_UNKNOWN,
 				   req.unknown_name);
 	}
 
+	/* Starting point to apply the requested values on top of */
 	if (defaults) {
 		sm_config_defaults(&cfg);
 	} else {
 		sm_backend_get_thresholds(&cfg);
 	}
 
+	/* Only fields in the request.
+	 * Each is range-checked against the table's min and max.
+	 */
 	fields = sm_config_fields(&count);
 	for (size_t i = 0; i < count && i < MAX_FIELDS; i++) {
 		if ((req.given & BIT(i)) &&
@@ -238,6 +257,7 @@ static int thresholds_write(struct smp_streamer *ctxt)
 		}
 	}
 
+	/* From here on the new set of thresholds is live. */
 	rc = sm_set_thresholds(&cfg);
 	if (rc == -EBUSY) {
 		/* The flight lock lets writes through after landing too, but
@@ -249,11 +269,15 @@ static int thresholds_write(struct smp_streamer *ctxt)
 		return MGMT_ERR_EUNKNOWN;
 	}
 
+	/* -ENOTSUP: the board has no threshold store.
+	 * This is not an error! The response says "saved": false.
+	 */
 	if (save) {
 		rc = sm_config_save(&cfg);
 		if (rc == 0) {
 			saved = true;
 		} else if (rc != -ENOTSUP) {
+			/* The set stays applied; it is only lost on reboot. */
 			LOG_ERR("thresholds applied, but saving failed (%d)", rc);
 			return smp_add_cmd_err(zse, AURORA_MGMT_GROUP_ID,
 					       AURORA_MGMT_ERR_STORE_FAILED)
@@ -264,6 +288,7 @@ static int thresholds_write(struct smp_streamer *ctxt)
 
 	LOG_INF("thresholds %s via SMP", saved ? "applied and saved" : "applied");
 
+	/* Return the full running set, so the client needs no read-back. */
 	return values_encode(zse, &cfg) &&
 	       zcbor_tstr_put_lit(zse, "saved") &&
 	       zcbor_bool_put(zse, saved)
@@ -283,9 +308,16 @@ static int threshold_info_read(struct smp_streamer *ctxt)
 	fields = sm_config_fields(&count);
 	sm_config_defaults(&def);
 
+	/* The count arguments are size hints for zcbor (used when
+	 * ZCBOR_CANONICAL is set), not limits.
+	 */
 	ok = zcbor_tstr_put_lit(zse, "fields") &&
 	     zcbor_list_start_encode(zse, count);
 
+	/* One map per field, in table order. Any put fails once the
+	 * response buffer is full (ca. 1 KiB in total, so
+	 * MCUMGR_TRANSPORT_NETBUF_SIZE >= 1536), which ends the loop.
+	 */
 	for (size_t i = 0; ok && i < count; i++) {
 		const struct sm_config_field *f = &fields[i];
 
