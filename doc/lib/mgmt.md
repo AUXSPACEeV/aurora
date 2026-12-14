@@ -161,6 +161,20 @@ complete either way. On micrometer@1 nothing is printed on the console
 outside of shell output, which includes the output of a fatal error. Use a
 debug build with coredumps (`coredump.conf`) to investigate crashes there.
 
+## Thread Priority
+
+The shell transport sends a response one byte at a time and waits for the
+host to collect each byte, so the MCUmgr work queue keeps the CPU busy for
+the whole response. At Zephyr's default priority (3) that thread runs above
+the flight thread, and a ground tool polling `sensors` back to back cut the
+sensor loop on micrometer@2 from 111 Hz to 25 Hz.
+
+The board `.conf` files therefore set
+`CONFIG_MCUMGR_TRANSPORT_WORKQUEUE_THREAD_PRIO=11`, below the flight thread
+(6), the loggers (8, 9) and the watchdog feeder (10). With that the loop
+keeps its full rate under any polling load; SMP answers up to ~115 requests
+per second. A new board that enables MCUmgr needs the same setting.
+
 ## Testing
 
 `tests/lib/mgmt` runs every command through the real SMP stack over the
