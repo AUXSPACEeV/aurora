@@ -1,6 +1,8 @@
 bleak>=3.0.2
+cbor2>=6.3.0
 matplotlib>=3.11.1
 numpy>=2.5.1
 pexpect>=4.9.0
 pillow>=13.0.0
 pip-tools>=7.6.0
+pyserial>=3.5
