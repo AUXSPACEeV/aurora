@@ -333,6 +333,41 @@ static int bin_drain_writer(void)
 /*  Formatter vtable                                                          */
 /* -------------------------------------------------------------------------- */
 
+/* Pick a flight_id above every one still in the ring.
+ *
+ * A new flight starts writing at slot 0, so the previous flight's frames
+ * survive past wherever this one stops, and the converter tells them apart
+ * by taking the highest flight_id.  An uptime-based id breaks that as soon
+ * as a flight is armed sooner after boot than the one before it: the stale
+ * frames would win.  Counting up from what is on flash keeps the newest
+ * flight on top across reboots without a separate persistent counter.
+ */
+static int bin_next_flight_id(const struct flash_area *fa, uint64_t *out)
+{
+	struct aurora_bin_frame_header h;
+	uint64_t max_id = 0;
+
+	for (off_t off = 0; (size_t)off + BIN_FRAME_SIZE <= BIN_FLASH_AREA_SIZE;
+	     off += (off_t)BIN_FRAME_SIZE) {
+		int rc = flash_area_read(fa, off, &h, sizeof(h));
+
+		if (rc != 0) {
+			LOG_ERR("bin: header scan at 0x%lx failed (%d)",
+				(long)off, rc);
+			return rc;
+		}
+		if (memcmp(h.magic, AURORA_BIN_FRAME_MAGIC,
+			   sizeof(h.magic)) == 0 &&
+		    h.flight_id > max_id) {
+			max_id = h.flight_id;
+		}
+	}
+
+	/* An erased ring starts at 1. */
+	*out = max_id + 1U;
+	return 0;
+}
+
 /* The bin formatter ignores @p path — its destination is the flash
  * partition selected via DT chosen. The path argument is preserved by the
  * core only to satisfy the formatter signature.
@@ -361,10 +396,16 @@ static int bin_init(struct data_logger *logger, const char *path)
 		return rc;
 	}
 
-	/* Use the high-resolution monotonic clock for a per-flight ID; two
-	 * concurrent flights would need to share a boot, which can't happen.
-	 */
-	ctx->flight_id    = k_ticks_to_ns_floor64(k_uptime_ticks());
+	rc = bin_next_flight_id(ctx->fa, &ctx->flight_id);
+	if (rc != 0) {
+		flash_area_close(ctx->fa);
+		ctx->fa = NULL;
+		atomic_set(&g_bin_open, 0);
+		return rc;
+	}
+
+	LOG_INF("bin: flight_id=%llu", (unsigned long long)ctx->flight_id);
+
 	ctx->next_seq     = 0;
 	ctx->write_offset = 0;
 	ctx->ring_frames  = (uint32_t)(BIN_FLASH_AREA_SIZE / BIN_FRAME_SIZE);

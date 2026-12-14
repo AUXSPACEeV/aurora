@@ -9,7 +9,8 @@
  *
  * Recovery algorithm (works for both circular flash and linear disk):
  *
- *   1. Header-scan every slot to find the latest @c flight_id and,
+ *   1. Header-scan every slot to find the highest @c flight_id (the
+ *      writer counts it up, so that is the newest flight) and,
  *      among its frames, the slot holding the lowest @c seq — that's
  *      the oldest surviving frame in the captured window.  For a
  *      linear-from-zero writer this is just slot 0; for a circular

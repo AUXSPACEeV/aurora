@@ -406,13 +406,20 @@ extern const struct data_logger_formatter data_logger_mock_formatter;
 /** @ref aurora_bin_frame_header::flags: payload is metadata text. */
 #define AURORA_BIN_FRAME_FLAG_META 0x0001U
 
-/** Per-frame header (32 bytes). */
+/**
+ * Per-frame header (32 bytes).
+ *
+ * @c flight_id: the flash ring counts it up from the highest id still on
+ * flash, so the newest flight always has the highest one.  The disk and
+ * file backends, which start each log at its first frame, use the uptime
+ * in ns at arming.
+ */
 struct aurora_bin_frame_header {
 	char     magic[4];        /**< @ref AURORA_BIN_FRAME_MAGIC */
 	uint16_t version;         /**< @ref AURORA_BIN_VERSION */
 	uint16_t flags;           /**< AURORA_BIN_FRAME_FLAG_*, else zero */
 	uint32_t seq;             /**< Monotonic, starts at 0 each flight */
-	uint64_t flight_id;       /**< Unique per flight (uptime at start) */
+	uint64_t flight_id;       /**< Unique per flight; see above */
 	uint64_t base_ts_ns;      /**< Absolute reference for record deltas */
 	uint32_t reserved1;       /**< Zero (pad to 32 B / record alignment) */
 } __packed;

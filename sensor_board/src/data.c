@@ -161,6 +161,33 @@ static const char *flight_meta_build(void)
 	return flight_meta;
 }
 
+#if defined(CONFIG_BARO)
+/* The barometric ground reference keeps tracking ambient until the vehicle
+ * leaves the pad, so it is recorded at BOOST, when baro.c has frozen it.
+ * Every altitude in the flight is relative to this pressure.
+ */
+static void log_ground_reference(void)
+{
+	double ref_kpa;
+	size_t off = 0;
+	int rc;
+
+	if (!atomic_get(&sm_logger_live) || baro_get_reference(&ref_kpa) != 0) {
+		return;
+	}
+
+	flight_meta[0] = '\0';
+	meta_printf(&off, "baro.ground_kpa=");
+	meta_number(&off, ref_kpa);
+	meta_printf(&off, "\n");
+
+	rc = data_logger_write_meta(&sm_logger, flight_meta);
+	if (rc != 0) {
+		LOG_WRN("ground reference not logged (%d)", rc);
+	}
+}
+#endif /* CONFIG_BARO */
+
 static void log_begin_flight(void)
 {
 #if defined(CONFIG_DATA_LOGGER_CONVERT)
@@ -272,7 +299,9 @@ void log_handle_flight_lifecycle(const enum sm_state prev_state, const enum sm_s
 	 *                 bounded flight-adjacent window from arming
 	 *                 onward is.
 	 *  - ARMED→BOOST: hand the formatter a BOOST event so
-	 *                 the circular ring freezes forward.
+	 *                 the circular ring freezes forward,
+	 *                 then record the now-frozen barometric
+	 *                 ground reference.
 	 *  - →LANDED:     hand a LANDED event and schedule the
 	 *                 close POST_LANDED_PAD_MS later so the
 	 *                 tail of the flight gets captured.
@@ -284,6 +313,9 @@ void log_handle_flight_lifecycle(const enum sm_state prev_state, const enum sm_s
 		log_begin_flight();
 	} else if (prev_state == SM_ARMED && state == SM_BOOST) {
 		(void)data_logger_event(&sm_logger, DLE_BOOST);
+#if defined(CONFIG_BARO)
+		log_ground_reference();
+#endif
 	} else if (state == SM_LANDED) {
 		(void)data_logger_event(&sm_logger, DLE_LANDED);
 		(void)k_work_schedule(&log_end_work, K_MSEC(CONFIG_DATA_LOGGER_BIN_POST_LANDED_PAD_MS));
