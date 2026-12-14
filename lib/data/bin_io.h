@@ -15,7 +15,40 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/types.h>
+
+#include <zephyr/sys/util.h>
+
+#include <aurora/lib/data_logger.h>
+
+/**
+ * Turn a freshly initialised frame (header only, rest 0xFF) into a
+ * metadata frame carrying @p text.  Shared by the three bin backends so
+ * they agree on the layout convert.c reads back.
+ *
+ * @return Bytes of the frame now in use: header + text + NUL, rounded up
+ *         to a whole record so the flash backend's write stays aligned.
+ */
+static inline size_t bin_meta_fill(uint8_t *frame, size_t frame_size,
+				   const char *text)
+{
+	struct aurora_bin_frame_header *h =
+		(struct aurora_bin_frame_header *)frame;
+	const size_t hdr = sizeof(*h);
+	const size_t len = MIN(strlen(text), frame_size - hdr - 1U);
+
+	h->flags |= AURORA_BIN_FRAME_FLAG_META;
+	memcpy(frame + hdr, text, len);
+	frame[hdr + len] = '\0';
+
+	/* The payload is a whole number of records (BUILD_ASSERT in each
+	 * backend), so rounding up cannot run past the frame end.
+	 */
+	const size_t rec = sizeof(struct aurora_bin_record);
+
+	return hdr + ((len + 1U + rec - 1U) / rec) * rec;
+}
 
 /**
  * Open the underlying medium for converter reads.  Idempotent with

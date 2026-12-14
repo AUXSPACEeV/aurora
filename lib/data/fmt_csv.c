@@ -19,6 +19,10 @@
  * (Zephyr sensor_value convention). The timestamp is the first sample in
  * the cluster, in nanoseconds.
  *
+ * Flight metadata (see data_logger_write_meta()) is written as "# key=value"
+ * lines, normally above the header row.  Readers skip them with e.g.
+ * pandas.read_csv(..., comment='#').
+ *
  * Copyright (c) 2026 Auxspace e.V.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -305,6 +309,35 @@ static int csv_write_datapoint(struct data_logger *logger,
 	return 0;
 }
 
+/* Metadata becomes "# key=value" comment lines.  Close the pending row
+ * first so the comment sits between rows, not inside one.
+ */
+static int csv_write_meta(struct data_logger *logger, const char *text)
+{
+	struct csv_ctx *ctx = logger->ctx;
+	int rc = flush_row(ctx);
+
+	while (rc == 0 && *text != '\0') {
+		size_t len = strcspn(text, "\n");
+
+		if (len > 0) {
+			rc = write_all(ctx, "# ", 2);
+			if (rc == 0) {
+				rc = write_all(ctx, text, len);
+			}
+			if (rc == 0) {
+				rc = write_all(ctx, "\n", 1);
+			}
+		}
+		text += len;
+		if (*text == '\n') {
+			text++;
+		}
+	}
+
+	return rc;
+}
+
 static int csv_flush(struct data_logger *logger)
 {
 	struct csv_ctx *ctx = logger->ctx;
@@ -343,6 +376,7 @@ const struct data_logger_formatter data_logger_csv_formatter = {
 	.init            = csv_init,
 	.write_header    = csv_write_header,
 	.write_datapoint = csv_write_datapoint,
+	.write_meta      = csv_write_meta,
 	.flush           = csv_flush,
 	.close           = csv_close,
 	.file_ext        = "csv",

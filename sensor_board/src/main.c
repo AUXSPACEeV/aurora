@@ -246,6 +246,12 @@ static struct attitude attitude_state;
 static int64_t last_imu_ns;
 static bool calibration_started_notified;
 static bool calibration_notified;
+
+/* sensor_attitude - see data.h */
+const struct attitude *sensor_attitude(void)
+{
+	return &attitude_state;
+}
 #endif /* CONFIG_IMU */
 
 #if defined(CONFIG_AURORA_SIM_AUTOTEST)

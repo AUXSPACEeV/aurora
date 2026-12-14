@@ -263,7 +263,7 @@ static void bin_frame_init(struct bin_ctx *ctx, struct bin_buf *b)
 
 	memcpy(h->magic, AURORA_BIN_FRAME_MAGIC, sizeof(h->magic));
 	h->version     = AURORA_BIN_VERSION;
-	h->reserved0   = 0;
+	h->flags       = 0;
 	h->reserved1   = 0;
 	h->seq         = ctx->next_seq++;
 	h->flight_id   = ctx->flight_id;
@@ -480,6 +480,31 @@ static int bin_flush(struct data_logger *logger)
 	return err;
 }
 
+/* The metadata gets a frame of its own.  Being a pre-boost frame, it is
+ * overwritten if the ring wraps before BOOST; the linear backends keep it.
+ */
+static int bin_write_meta(struct data_logger *logger, const char *text)
+{
+	struct bin_ctx *ctx = logger->ctx;
+	int rc;
+
+	if (ctx == NULL) {
+		return -EINVAL;
+	}
+
+	if (bin_bufs[ctx->active_idx].used > BIN_HDR_SIZE) {
+		rc = bin_rotate(ctx);
+		if (rc != 0) {
+			return rc;
+		}
+	}
+
+	struct bin_buf *b = &bin_bufs[ctx->active_idx];
+
+	b->used = bin_meta_fill(b->data, BIN_FRAME_SIZE, text);
+	return bin_rotate(ctx);
+}
+
 /* DLE_BOOST: capture the seq number of the next-to-be-written frame.
  * From here on the writer thread treats the partition as linear-with-cap
  * — it keeps wrapping forward until ring_frames post-boost frames have
@@ -548,6 +573,7 @@ const struct data_logger_formatter data_logger_bin_formatter = {
 	.flush           = bin_flush,
 	.close           = bin_close,
 	.on_event        = bin_on_event,
+	.write_meta      = bin_write_meta,
 	.file_ext        = "bin",
 	.name            = "bin",
 };

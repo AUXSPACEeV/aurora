@@ -10,8 +10,11 @@
  */
 
 #include "data.h"
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <zephyr/app_version.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/fs/fs.h>
@@ -19,6 +22,7 @@
 #include <aurora/lib/baro.h>
 #include <aurora/lib/data_logger.h>
 #include <aurora/lib/notify.h>
+#include <aurora/lib/state/config.h>
 #include <aurora/lib/state/state.h>
 #include <aurora/lib/vbat.h>
 
@@ -43,6 +47,119 @@ K_THREAD_DEFINE(converter_thread, CONFIG_DATA_LOGGER_CONVERTER_STACK_SIZE, conve
  * immediately and oscillate the pyro channels.
  */
 static atomic_t flight_recording_failed = ATOMIC_INIT(0);
+
+/* Flight metadata text, rebuilt at every arm.  Static: it is ~1 KiB and the
+ * state machine task's stack has no room to spare.
+ */
+static char flight_meta[1024];
+
+static __printf_like(2, 3) void meta_printf(size_t *off, const char *fmt, ...)
+{
+	va_list ap;
+	int n;
+
+	if (*off >= sizeof(flight_meta)) {
+		return;
+	}
+
+	va_start(ap, fmt);
+	n = vsnprintf(flight_meta + *off, sizeof(flight_meta) - *off, fmt, ap);
+	va_end(ap);
+
+	if (n > 0) {
+		*off = MIN(*off + (size_t)n, sizeof(flight_meta));
+	}
+}
+
+/* Doubles go out at sensor_value (micro-unit) resolution, the same as the
+ * records, so this does not depend on float printf support.
+ */
+static void meta_number(size_t *off, double x)
+{
+	struct sensor_value sv;
+
+	sensor_value_from_double(&sv, x);
+	meta_printf(off, "%s%d.%06d", (sv.val1 < 0 || sv.val2 < 0) ? "-" : "",
+		    abs(sv.val1), abs(sv.val2));
+}
+
+#if defined(CONFIG_IMU)
+static void meta_vec3(size_t *off, const char *key, const double v[3])
+{
+	meta_printf(off, "%s=", key);
+	for (int i = 0; i < 3; i++) {
+		if (i > 0) {
+			meta_printf(off, ",");
+		}
+		meta_number(off, v[i]);
+	}
+	meta_printf(off, "\n");
+}
+#endif /* CONFIG_IMU */
+
+/* What a log reader needs to interpret this flight: which firmware recorded
+ * it, with which thresholds and filter tuning, and how the IMU was mounted
+ * and calibrated.  One key=value per line.
+ */
+static const char *flight_meta_build(void)
+{
+	struct sm_thresholds th;
+	const struct sm_config_field *fields;
+	size_t count;
+	size_t off = 0;
+
+	flight_meta[0] = '\0';
+
+	meta_printf(&off, "fw=%s\n", APP_VERSION_STRING);
+#if defined(APP_BUILD_VERSION)
+	meta_printf(&off, "build=%s\n", STRINGIFY(APP_BUILD_VERSION));
+#endif
+	meta_printf(&off, "board=%s\n", CONFIG_BOARD_TARGET);
+	meta_printf(&off, "units=accel:m/s^2,gyro:rad/s,mag:gauss,"
+		    "baro_pres:kPa,baro_temp:degC,orientation:deg,vbat:V\n");
+
+	sm_backend_get_thresholds(&th);
+	fields = sm_config_fields(&count);
+	for (size_t i = 0; i < count; i++) {
+		meta_printf(&off, "sm.%s=%d\n", fields[i].name,
+			    sm_config_field_get(&th, &fields[i]));
+	}
+
+#if defined(CONFIG_FILTER_KALMAN)
+	meta_printf(&off, "filter=kalman\n"
+		    "filter.q_alt_milli=%d\n"
+		    "filter.q_vel_milli=%d\n"
+		    "filter.r_milli=%d\n"
+		    "filter.apogee_debounce=%d\n",
+		    CONFIG_FILTER_Q_ALT_MILLISCALE,
+		    CONFIG_FILTER_Q_VEL_MILLISCALE,
+		    CONFIG_FILTER_R_MILLISCALE,
+		    CONFIG_FILTER_APOGEE_DEBOUNCE_SAMPLES);
+#endif /* CONFIG_FILTER_KALMAN */
+
+#if defined(CONFIG_IMU)
+	const struct attitude *att = sensor_attitude();
+
+	meta_printf(&off, "imu.up_axis=%c%c\n",
+		    (CONFIG_IMU_UP_AXIS_SIGN > 0) ? '+' : '-',
+		    "XYZ"[CONFIG_IMU_UP_AXIS_INDEX]);
+	meta_printf(&off, "cal.calibrated=%d\n", attitude_is_calibrated(att));
+	if (attitude_is_calibrated(att)) {
+		meta_vec3(&off, "cal.gyro_bias", att->gyro_bias);
+		meta_vec3(&off, "cal.accel_bias", att->accel_bias);
+		meta_vec3(&off, "cal.g_b", att->g_b);
+		meta_printf(&off, "cal.g_mag=");
+		meta_number(&off, att->g_mag);
+		meta_printf(&off, "\n");
+	}
+#endif /* CONFIG_IMU */
+
+	if (off >= sizeof(flight_meta)) {
+		LOG_WRN("flight metadata truncated to %zu B", sizeof(flight_meta));
+	}
+
+	return flight_meta;
+}
 
 static void log_begin_flight(void)
 {
@@ -74,6 +191,13 @@ static void log_begin_flight(void)
 #endif
 		return;
 	}
+	/* Losing the metadata is not worth refusing to record the flight. */
+	int rc = data_logger_write_meta(&sm_logger, flight_meta_build());
+
+	if (rc != 0) {
+		LOG_WRN("flight metadata not recorded (%d)", rc);
+	}
+
 	data_logger_set_default(&sm_logger);
 	if (data_logger_start(&sm_logger) != 0) {
 		LOG_ERR("data_logger_start failed");

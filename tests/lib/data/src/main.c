@@ -1165,6 +1165,65 @@ ZTEST(data_logger_convert, test_bin_to_csv_roundtrip)
 }
 
 /**
+ * @brief Flight metadata survives the round trip as CSV comment lines.
+ *
+ * Metadata written before the first record goes above the column header;
+ * a later block (a re-arm in the same log) lands between rows.  Neither may
+ * be decoded as records.
+ */
+ZTEST(data_logger_convert, test_bin_to_csv_meta)
+{
+	char buf[1024];
+
+	zassert_ok(data_logger_init(&rt_logger, "rt",
+				    &data_logger_bin_formatter), NULL);
+	zassert_ok(data_logger_write_meta(&rt_logger,
+					  "fw=1.2.3\ncal.g_mag=9.810000\n"),
+		   NULL);
+	zassert_ok(data_logger_start(&rt_logger), NULL);
+
+	struct datapoint dp = {
+		.timestamp_ns  = 1234ULL,
+		.type          = AURORA_DATA_BARO,
+		.channel_count = 2,
+		.channels = {
+			{.val1 = 25, .val2 = 500000},
+			{.val1 = 101500, .val2 = 0},
+		},
+	};
+
+	zassert_ok(data_logger_write(&rt_logger, &dp), NULL);
+	zassert_ok(data_logger_write_meta(&rt_logger, "rearm=1"), NULL);
+	/* Timestamps are rebuilt from each frame's uptime base, so the rows
+	 * are told apart by value.
+	 */
+	dp.channels[0].val1 = 26;
+	zassert_ok(data_logger_write(&rt_logger, &dp), NULL);
+	zassert_ok(data_logger_close(&rt_logger), NULL);
+
+	zassert_ok(data_logger_convert(&data_logger_csv_formatter,
+				       RT_CSV_PATH), NULL);
+
+	int n = read_file(RT_CSV_PATH, buf, sizeof(buf));
+
+	zassert_true(n > 0, NULL);
+	zassert_equal(strncmp(buf, "# fw=1.2.3\n# cal.g_mag=9.810000\n"
+			      "timestamp_ns,",
+			      strlen("# fw=1.2.3\n# cal.g_mag=9.810000\n"
+				     "timestamp_ns,")), 0,
+		      "Leading metadata must precede the header row:\n%s", buf);
+
+	const char *rearm = strstr(buf, "\n# rearm=1\n");
+	const char *first_row = strstr(buf, "25.500000");
+
+	zassert_not_null(rearm, "Mid-log metadata must be kept:\n%s", buf);
+	zassert_not_null(first_row, NULL);
+	zassert_true(first_row < rearm,
+		     "Mid-log metadata must stay in stream order");
+	zassert_not_null(strstr(rearm, "26.500000"), NULL);
+}
+
+/**
  * @brief Conversion of a freshly-erased partition produces a header-only
  *        CSV (no records) and returns success.
  */
@@ -1567,6 +1626,46 @@ ZTEST(data_logger_bin_fs, test_bin_fs_rearm_appends_to_session)
 		      "flight_id must survive the seam");
 	zassert_equal(second.seq, first.seq + 1U,
 		      "seq must stay monotonic across the seam");
+}
+
+/**
+ * @brief Metadata takes a flagged frame of its own, in the seq sequence.
+ */
+ZTEST(data_logger_bin_fs, test_bin_fs_meta_frame)
+{
+	struct aurora_bin_frame_header meta;
+	struct aurora_bin_frame_header data;
+	char path[DATA_LOGGER_PATH_MAX];
+	char text[16];
+	struct fs_file_t f;
+
+	fs_clear_series("s6e");
+
+	zassert_ok(data_logger_init(&fs_logger, "s6e",
+				    &data_logger_bin_formatter), NULL);
+	strncpy(path, fs_logger.path, sizeof(path) - 1);
+	path[sizeof(path) - 1] = '\0';
+	zassert_ok(data_logger_write_meta(&fs_logger, "fw=1.2.3\n"), NULL);
+	fs_write_one_frame(&fs_logger);
+
+	zassert_equal(fs_file_size(path), (off_t)(2 * BIN_FS_FRAME_BYTES),
+		      NULL);
+	zassert_ok(fs_read_header(path, 0, &meta), NULL);
+	zassert_ok(fs_read_header(path, (off_t)BIN_FS_FRAME_BYTES, &data),
+		   NULL);
+
+	zassert_equal(meta.flags, AURORA_BIN_FRAME_FLAG_META, NULL);
+	zassert_equal(data.flags, 0, "Record frames must not be flagged");
+	zassert_equal(data.seq, meta.seq + 1U, NULL);
+	zassert_equal(data.flight_id, meta.flight_id, NULL);
+
+	fs_file_t_init(&f);
+	zassert_ok(fs_open(&f, path, FS_O_READ), NULL);
+	zassert_ok(fs_seek(&f, sizeof(meta), FS_SEEK_SET), NULL);
+	zassert_equal(fs_read(&f, text, sizeof(text)), (ssize_t)sizeof(text),
+		      NULL);
+	(void)fs_close(&f);
+	zassert_str_equal(text, "fw=1.2.3\n", NULL);
 }
 
 #endif /* CONFIG_DATA_LOGGER_BIN && CONFIG_DATA_LOGGER_BIN_BACKEND_FS */

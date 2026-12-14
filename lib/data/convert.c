@@ -19,6 +19,11 @@
  *      1 per step.  Stop on the first slot that doesn't match
  *      (different flight, bad magic, gap, or out-of-order seq).
  *
+ * Metadata frames (@ref AURORA_BIN_FRAME_FLAG_META) are handed to the
+ * output formatter's @c write_meta hook where they occur in the stream.
+ * When the window opens with one, it is emitted before @c write_header so
+ * a CSV file starts with its metadata comments.
+ *
  * Memory usage is bounded: only one frame and one record-decoded
  * @ref datapoint are held in RAM at a time, regardless of log length.
  *
@@ -105,6 +110,61 @@ static int read_header(off_t off, struct aurora_bin_frame_header *out)
 	return 0;
 }
 
+/* Hand the metadata text in convert_frame to the output formatter, if it
+ * has a place for it.
+ */
+static int emit_meta(struct data_logger *out_logger)
+{
+	if (out_logger->fmt->write_meta == NULL) {
+		return 0;
+	}
+
+	/* The writer terminates the text, but storage is not to be trusted. */
+	convert_frame[BIN_FRAME_SIZE - 1] = '\0';
+
+	return out_logger->fmt->write_meta(
+		out_logger, (const char *)convert_frame + BIN_HDR_SIZE);
+}
+
+/* Feed the records of the frame in convert_frame to the output formatter. */
+static int emit_records(struct data_logger *out_logger,
+			const struct aurora_bin_frame_header *fh)
+{
+	const size_t records_per_frame =
+		(BIN_FRAME_SIZE - BIN_HDR_SIZE) /
+		sizeof(struct aurora_bin_record);
+	const struct aurora_bin_record *recs =
+		(const struct aurora_bin_record *)
+		(convert_frame + BIN_HDR_SIZE);
+
+	for (size_t i = 0; i < records_per_frame; i++) {
+		const struct aurora_bin_record *rec = &recs[i];
+
+		if (rec->type == 0xFFU) {
+			break;
+		}
+		if (rec->type >= AURORA_DATA_COUNT) {
+			LOG_WRN("convert: invalid record type %u at "
+				"frame %u, slot %zu — stopping frame",
+				rec->type, fh->seq, i);
+			break;
+		}
+
+		struct datapoint dp;
+
+		record_to_datapoint(rec, fh->base_ts_ns, &dp);
+
+		int rc = out_logger->fmt->write_datapoint(out_logger, &dp);
+
+		if (rc != 0) {
+			LOG_ERR("convert: write_datapoint failed (%d)", rc);
+			return rc;
+		}
+	}
+
+	return 0;
+}
+
 /* Pick the start of the captured window: the frame with the highest
  * flight_id and, within that flight, the lowest seq.
  */
@@ -186,6 +246,41 @@ int data_logger_convert(const struct data_logger_formatter *out_fmt,
 		goto out_io;
 	}
 
+	rc = bin_io_window_start_hint(&start_offset, &expect_seq, &flight_id);
+	if (rc == -ENOTSUP) {
+		rc = find_window_start(total_size, &start_offset, &expect_seq,
+				       &flight_id);
+	}
+
+	/* -ENOENT: no valid frames.  Still emit an empty (header-only) file
+	 * successfully so callers can distinguish "no flight" from real
+	 * errors via on-disk presence.
+	 */
+	const bool empty = (rc == -ENOENT);
+	bool meta_first = false;
+
+	if (rc != 0 && !empty) {
+		goto out_close;
+	}
+
+	if (!empty) {
+		rc = read_frame(start_offset);
+		if (rc != 0) {
+			goto out_close;
+		}
+
+		const struct aurora_bin_frame_header *fh0 =
+			(const struct aurora_bin_frame_header *)convert_frame;
+
+		meta_first = (fh0->flags & AURORA_BIN_FRAME_FLAG_META) != 0;
+		if (meta_first) {
+			rc = emit_meta(&out_logger);
+			if (rc != 0) {
+				goto out_close;
+			}
+		}
+	}
+
 	rc = out_fmt->write_header(&out_logger);
 	if (rc != 0) {
 		LOG_ERR("convert: %s write_header failed (%d)",
@@ -193,26 +288,9 @@ int data_logger_convert(const struct data_logger_formatter *out_fmt,
 		goto out_close;
 	}
 
-	rc = bin_io_window_start_hint(&start_offset, &expect_seq, &flight_id);
-	if (rc == -ENOTSUP) {
-		rc = find_window_start(total_size, &start_offset, &expect_seq,
-				       &flight_id);
-	}
-	if (rc == -ENOENT) {
-		/* No valid frames; emit an empty (header-only) file
-		 * successfully so callers can distinguish "no flight" from
-		 * real errors via on-disk presence.
-		 */
-		rc = 0;
+	if (empty) {
 		goto out_flush;
 	}
-	if (rc != 0) {
-		goto out_close;
-	}
-
-	const size_t records_per_frame =
-		(BIN_FRAME_SIZE - BIN_HDR_SIZE) /
-		sizeof(struct aurora_bin_record);
 
 	off_t cur_offset = start_offset;
 	uint32_t frames_seen = 0;
@@ -237,33 +315,16 @@ int data_logger_convert(const struct data_logger_formatter *out_fmt,
 			break; /* out-of-order / skipped */
 		}
 
-		const struct aurora_bin_record *recs =
-			(const struct aurora_bin_record *)
-			(convert_frame + BIN_HDR_SIZE);
-
-		for (size_t i = 0; i < records_per_frame; i++) {
-			const struct aurora_bin_record *rec = &recs[i];
-
-			if (rec->type == 0xFFU) {
-				break;
+		if (fh->flags & AURORA_BIN_FRAME_FLAG_META) {
+			/* The window's first one went out above the header. */
+			if (!(meta_first && frames_seen == 0)) {
+				rc = emit_meta(&out_logger);
 			}
-			if (rec->type >= AURORA_DATA_COUNT) {
-				LOG_WRN("convert: invalid record type %u at "
-					"frame %u, slot %zu — stopping frame",
-					rec->type, fh->seq, i);
-				break;
-			}
-
-			struct datapoint dp;
-
-			record_to_datapoint(rec, fh->base_ts_ns, &dp);
-
-			rc = out_fmt->write_datapoint(&out_logger, &dp);
-			if (rc != 0) {
-				LOG_ERR("convert: write_datapoint failed (%d)",
-					rc);
-				goto out_close;
-			}
+		} else {
+			rc = emit_records(&out_logger, fh);
+		}
+		if (rc != 0) {
+			goto out_close;
 		}
 
 		expect_seq++;

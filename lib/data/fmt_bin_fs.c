@@ -40,6 +40,8 @@
 /* Provides a no-op stub when CONFIG_AURORA_NOTIFY_DISK_LED is off. */
 #include <aurora/lib/disk_led.h>
 
+#include "bin_io.h"
+
 LOG_MODULE_DECLARE(data_logger, CONFIG_DATA_LOGGER_LOG_LEVEL);
 
 #define BIN_REC_SIZE   ((size_t)sizeof(struct aurora_bin_record))
@@ -93,7 +95,7 @@ static void bin_frame_init(struct bin_fs_ctx *ctx)
 
 	memcpy(h->magic, AURORA_BIN_FRAME_MAGIC, sizeof(h->magic));
 	h->version    = AURORA_BIN_VERSION;
-	h->reserved0  = 0;
+	h->flags      = 0;
 	h->reserved1  = 0;
 	h->seq        = ctx->next_seq++;
 	h->flight_id  = ctx->flight_id;
@@ -392,6 +394,29 @@ static int bin_fs_on_event(struct data_logger *logger,
 	return bin_fs_flush(logger);
 }
 
+/* The metadata gets a frame of its own.  Every arm of a boot session
+ * appends one, so each arm in the file carries its own calibration.
+ */
+static int bin_fs_write_meta(struct data_logger *logger, const char *text)
+{
+	struct bin_fs_ctx *ctx = logger->ctx;
+	int rc;
+
+	if (ctx == NULL || !ctx->file_open) {
+		return -EINVAL;
+	}
+
+	if (ctx->prod_used > BIN_HDR_SIZE) {
+		rc = bin_commit_frame(ctx);
+		if (rc != 0) {
+			return rc;
+		}
+	}
+
+	ctx->prod_used = bin_meta_fill(bin_frame, BIN_FRAME_SIZE, text);
+	return bin_commit_frame(ctx);
+}
+
 static int bin_fs_close(struct data_logger *logger)
 {
 	struct bin_fs_ctx *ctx = logger->ctx;
@@ -421,6 +446,7 @@ const struct data_logger_formatter data_logger_bin_formatter = {
 	.flush           = bin_fs_flush,
 	.close           = bin_fs_close,
 	.on_event        = bin_fs_on_event,
+	.write_meta      = bin_fs_write_meta,
 	/* Re-arming continues the same file; see bin_fs_resume(). */
 	.append_mode     = true,
 	.file_ext        = "bin",

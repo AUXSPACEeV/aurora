@@ -581,6 +581,31 @@ int data_logger_event(struct data_logger *logger, enum data_logger_event ev)
 	return rc;
 }
 
+/* data_logger_write_meta – see data_logger.h */
+int data_logger_write_meta(struct data_logger *logger, const char *text)
+{
+	int rc;
+
+	if (logger == NULL || logger->fmt == NULL || text == NULL) {
+		return -EINVAL;
+	}
+
+	if (logger->fmt->write_meta == NULL) {
+		return -ENOTSUP;
+	}
+
+	rc = k_mutex_lock(&logger->state.mutex, K_MSEC(100));
+	if (rc != 0) {
+		return rc;
+	}
+
+	/* close() clears fmt under this same lock. */
+	rc = (logger->fmt != NULL) ? logger->fmt->write_meta(logger, text)
+				   : -EINVAL;
+	k_mutex_unlock(&logger->state.mutex);
+	return rc;
+}
+
 #if defined(CONFIG_DATA_LOGGER_CONVERT)
 /* convert_idle has one token whenever no conversion is in flight. The
  * converter thread holds it while running; SM→ARMED tries to acquire it
