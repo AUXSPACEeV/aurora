@@ -18,6 +18,11 @@
 
 #include <aurora/lib/filter.h>
 
+#if defined(CONFIG_DATA_LOGGER)
+#include <aurora/lib/data_logger.h>
+#define KF_LOG_FREQUENCY 10  /* frequency, which is used to log filter updates */
+#endif /* CONFIG_DATA_LOGGER_BIN */
+
 LOG_MODULE_REGISTER(kalman, CONFIG_AURORA_FILTER_LOG_LEVEL);
 
 /* Normalized-innovation-squared (Mahalanobis) gate for baro updates.
@@ -119,11 +124,24 @@ int filter_predict(struct filter *filter, int64_t dt, double a_vert)
 	return 0;
 }
 
+static void log_filter(struct filter *filter, double y) {
+	struct datapoint dp = {
+		.timestamp_ns = k_ticks_to_ns_floor64(k_uptime_ticks()),
+		.type = AURORA_DATA_KF_DIAG,
+		.channel_count = 3
+	};
+	sensor_value_from_double(&dp.channels[0], y);
+	sensor_value_from_double(&dp.channels[1], filter->covariance[0][0]);
+	sensor_value_from_double(&dp.channels[2], filter->covariance[1][1]);
+
+	log_enqueue(&dp);
+}
+
 /* filter_update – see filter.h */
 int filter_update(struct filter *filter, double z)
 {
 	if (filter == NULL)
-	return -EINVAL;
+		return -EINVAL;
 
 	if (!isfinite(z))
 		return -EDOM;
@@ -169,6 +187,11 @@ int filter_update(struct filter *filter, double z)
 	filter->covariance[0][1] = P01 - K0 * P01;
 	filter->covariance[1][0] = P10 - K1 * P00;
 	filter->covariance[1][1] = P11 - K1 * P01;
+
+#if defined(CONFIG_DATA_LOGGER)
+	if ((filter->updates_since_init % KF_LOG_FREQUENCY) == 0)
+		log_filter(filter, y);
+#endif /* CONFIG_DATA_LOGGER_BIN */
 
 	return 0;
 }
