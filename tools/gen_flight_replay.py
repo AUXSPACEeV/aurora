@@ -30,7 +30,9 @@ TRIM_PAD_NS = 4 * 1_000_000_000
 def parse_csv(path):
     accel, gyro, baro = [], [], []
     with open(path, newline="") as f:
-        reader = csv.DictReader(f)
+        # "# key=value" lines carry the flight metadata, not samples.
+        reader = csv.DictReader(line for line in f
+                                if not line.startswith("#"))
         for row in reader:
             try:
                 ts = int(row["timestamp_ns"])

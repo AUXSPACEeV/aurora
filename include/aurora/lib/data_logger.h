@@ -123,6 +123,17 @@ struct data_logger_formatter {
 	int (*on_event)(struct data_logger *logger, enum data_logger_event ev);
 
 	/**
+	 * Optional flight metadata hook.
+	 *
+	 * @p text is newline-separated @c key=value lines describing the
+	 * flight (firmware, thresholds, calibration, ...).  Called from
+	 * @ref data_logger_write_meta under the logger mutex, and by the
+	 * converter for every metadata frame it reads back.  Formatters
+	 * that have nowhere to put it may leave this NULL.
+	 */
+	int (*write_meta)(struct data_logger *logger, const char *text);
+
+	/**
 	 * @brief One file per boot session.
 	 */
 	bool append_mode;
@@ -278,6 +289,23 @@ int data_logger_start(struct data_logger *logger);
 int data_logger_event(struct data_logger *logger, enum data_logger_event ev);
 
 /**
+ * @brief Record a block of flight metadata.
+ *
+ * Dispatches to the formatter's optional @c write_meta hook under the
+ * logger mutex.  The binary formatters store @p text in a frame of its own
+ * (see @ref AURORA_BIN_FRAME_FLAG_META); the converter later writes it out
+ * as @c # comment lines.
+ *
+ * @param logger  Initialised logger instance.
+ * @param text    NUL-terminated @c key=value lines.  Truncated if it does
+ *                not fit one frame.
+ * @retval 0 on success.
+ * @retval -ENOTSUP if the formatter has no @c write_meta hook.
+ * @retval -errno on failure.
+ */
+int data_logger_write_meta(struct data_logger *logger, const char *text);
+
+/**
  * @brief Return the human-readable name for an @ref aurora_data value.
  *
  * @param type  Sensor group identifier.
@@ -360,6 +388,12 @@ extern const struct data_logger_formatter data_logger_mock_formatter;
  * @c base_ts_ns; nanosecond precision below 1 µs is dropped (the upstream
  * tick clock is already coarser than 1 µs on every supported target).
  *
+ * A frame whose header carries @ref AURORA_BIN_FRAME_FLAG_META holds no
+ * records.  Its payload is instead NUL-terminated text: newline-separated
+ * @c key=value lines describing the flight, written once when the log is
+ * opened (see @ref data_logger_write_meta).  It takes part in the @c seq
+ * sequence like any other frame.
+ *
  * All multi-byte integers are native little-endian.
  */
 
@@ -369,11 +403,14 @@ extern const struct data_logger_formatter data_logger_mock_formatter;
 /** Current binary format version (bumped from 1 → 2 for the frame layout). */
 #define AURORA_BIN_VERSION 2U
 
+/** @ref aurora_bin_frame_header::flags: payload is metadata text. */
+#define AURORA_BIN_FRAME_FLAG_META 0x0001U
+
 /** Per-frame header (32 bytes). */
 struct aurora_bin_frame_header {
 	char     magic[4];        /**< @ref AURORA_BIN_FRAME_MAGIC */
 	uint16_t version;         /**< @ref AURORA_BIN_VERSION */
-	uint16_t reserved0;       /**< Zero */
+	uint16_t flags;           /**< AURORA_BIN_FRAME_FLAG_*, else zero */
 	uint32_t seq;             /**< Monotonic, starts at 0 each flight */
 	uint64_t flight_id;       /**< Unique per flight (uptime at start) */
 	uint64_t base_ts_ns;      /**< Absolute reference for record deltas */

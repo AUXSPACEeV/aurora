@@ -16,7 +16,7 @@ On-storage layout (mirrors ``AURORA_BIN_VERSION`` 2, see
 ``include/aurora/lib/data_logger.h``)::
 
     frame  = 32-byte aurora_bin_frame_header + N * 32-byte record
-    header = magic[4] "AURF", version u16, reserved u16, seq u32,
+    header = magic[4] "AURF", version u16, flags u16, seq u32,
              flight_id u64, base_ts_ns u64, reserved u32
     record = type u8, channel_count u8, reserved u16, ts_delta_us u32,
              3 * { val1 i32, val2 i32 }
@@ -24,6 +24,10 @@ On-storage layout (mirrors ``AURORA_BIN_VERSION`` 2, see
 A record whose ``type`` is ``0xFF`` marks the end of the used part of a
 frame (erased flash / 0xFF-filled padding).  All integers are
 little-endian.
+
+A frame whose ``flags`` carry ``FLAG_META`` holds no records but
+NUL-terminated ``key=value`` lines describing the flight (firmware,
+thresholds, calibration); see :attr:`Segment.meta`.
 
 This module also carries readers for the converter's text outputs
 (``.csv`` and ``.influx``) so a whole ``DATA`` directory can be loaded
@@ -64,6 +68,7 @@ FRAME_HDR_SIZE = 32
 RECORD_SIZE = 32
 DP_MAX_CHANNELS = 3
 RECORD_END = 0xFF
+FLAG_META = 0x0001
 
 #: Default ``CONFIG_DATA_LOGGER_BIN_FRAME_SIZE``.
 DEFAULT_FRAME_SIZE = 4096
@@ -75,7 +80,7 @@ FRAME_SIZE_CANDIDATES = (512, 1024, 2048, 4096, 8192, 16384, 32768,
 HDR_DTYPE = np.dtype([
     ("magic", "S4"),
     ("version", "<u2"),
-    ("reserved0", "<u2"),
+    ("flags", "<u2"),
     ("seq", "<u4"),
     ("flight_id", "<u8"),
     ("base_ts_ns", "<u8"),
@@ -155,7 +160,8 @@ class Segment:
     """
 
     def __init__(self, flight_id, first_seq, last_seq, first_frame,
-                 frame_count, streams, record_count, split_reason=None):
+                 frame_count, streams, record_count, split_reason=None,
+                 meta=None):
         self.flight_id = flight_id
         self.first_seq = first_seq
         self.last_seq = last_seq
@@ -165,6 +171,9 @@ class Segment:
         self.record_count = record_count
         #: Why this segment starts where it does (``None`` for the first).
         self.split_reason = split_reason
+        #: One ``{key: value}`` dict per metadata frame, in log order
+        #: (one per arm of the session).
+        self.meta = meta or []
 
     @property
     def t_start_ns(self):
@@ -251,6 +260,17 @@ def detect_frame_size(raw, hint=None):
             return size
 
     return None
+
+
+def _decode_meta(grid, frame_idx):
+    """Parse the ``key=value`` text of each metadata frame in ``frame_idx``."""
+    out = []
+    for i in frame_idx:
+        text = bytes(grid[i, FRAME_HDR_SIZE:]).split(b"\0", 1)[0]
+        pairs = (line.partition("=") for line in
+                 text.decode("utf-8", "replace").splitlines())
+        out.append({k: v for k, _sep, v in pairs if k})
+    return out
 
 
 def _decode_records(grid, hdrs, frame_size, keep):
@@ -358,8 +378,9 @@ def read_binary_log(path, frame_size=None, split_segments=True):
     segments = []
     for (lo, hi), reason in zip(bounds, reasons):
         sel = idx[lo:hi]
+        is_meta = (hdrs["flags"][sel] & FLAG_META) != 0
         keep = np.zeros(n_frames, dtype=bool)
-        keep[sel] = True
+        keep[sel[~is_meta]] = True
         streams, count = _decode_records(grid, hdrs, frame_size, keep)
         segments.append(Segment(
             flight_id=int(hdrs["flight_id"][sel[0]]),
@@ -370,6 +391,7 @@ def read_binary_log(path, frame_size=None, split_segments=True):
             streams=streams,
             record_count=count,
             split_reason=reason,
+            meta=_decode_meta(grid, sel[is_meta]),
         ))
 
     return BinLog(path=path, frame_size=frame_size, segments=segments,
@@ -448,7 +470,9 @@ def read_csv_log(path):
     rows = {name: ([], []) for name in STREAM_SPECS}
 
     with open(path, newline="") as f:
-        reader = csv.DictReader(f)
+        # "# key=value" lines carry the flight metadata, not samples.
+        reader = csv.DictReader(line for line in f
+                                if not line.startswith("#"))
         cols = [(n, s, c) for n, (s, c) in CSV_COLUMNS.items()
                 if reader.fieldnames and n in reader.fieldnames]
         for row in reader:
@@ -743,6 +767,10 @@ def main():
               f"({seg.frame_count} frames, {seg.record_count} records)")
         if seg.split_reason:
             print(f"    split    : {seg.split_reason}")
+        for meta in seg.meta:
+            print("    metadata :")
+            for key, value in meta.items():
+                print(f"      {key} = {value}")
         print(f"    duration : {seg.duration_s:.3f} s "
               f"({seg.t_start_ns} .. {seg.t_end_ns} ns)")
         for name, count in seg.stream_counts().items():

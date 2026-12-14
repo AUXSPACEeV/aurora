@@ -259,7 +259,7 @@ static void bin_frame_init(struct bin_disk_ctx *ctx, uint8_t *frame)
 
 	memcpy(h->magic, AURORA_BIN_FRAME_MAGIC, sizeof(h->magic));
 	h->version    = AURORA_BIN_VERSION;
-	h->reserved0  = 0;
+	h->flags      = 0;
 	h->reserved1  = 0;
 	h->seq        = ctx->next_seq++;
 	h->flight_id  = ctx->flight_id;
@@ -522,6 +522,29 @@ static int bin_flush(struct data_logger *logger)
 	return err;
 }
 
+/* The metadata gets a frame of its own, committed like any other. */
+static int bin_write_meta(struct data_logger *logger, const char *text)
+{
+	struct bin_disk_ctx *ctx = logger->ctx;
+	int rc;
+
+	if (ctx == NULL) {
+		return -EINVAL;
+	}
+
+	if (ctx->prod_used > BIN_HDR_SIZE) {
+		rc = bin_rotate(ctx);
+		if (rc != 0) {
+			return rc;
+		}
+	}
+
+	ctx->prod_used = bin_meta_fill(
+		frame_ptr((uint32_t)atomic_get(&ctx->head)), BIN_FRAME_SIZE,
+		text);
+	return bin_rotate(ctx);
+}
+
 static int bin_on_event(struct data_logger *logger, enum data_logger_event ev)
 {
 	struct bin_disk_ctx *ctx = logger->ctx;
@@ -558,6 +581,7 @@ const struct data_logger_formatter data_logger_bin_formatter = {
 	.flush           = bin_flush,
 	.close           = bin_close,
 	.on_event        = bin_on_event,
+	.write_meta      = bin_write_meta,
 	.file_ext        = "bin",
 	.name            = "bin",
 };
