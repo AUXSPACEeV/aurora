@@ -220,6 +220,20 @@ config BARO_REF_TRACK_TAU_MS
 
 endmenu
 
+menu "Battery Voltage (VBAT)"
+
+DT_CHOSEN_VBAT := auxspace,vbat
+
+config VBAT
+	bool "Support for battery voltage sensing"
+	depends on AURORA_SENSORS && SENSOR && ZBUS
+	default y if $(dt_chosen_enabled,$(DT_CHOSEN_VBAT))
+	help
+		Publish battery voltage samples from the auxspace,vbat chosen
+		node on vbat_data_chan.
+
+endmenu
+
 menu "High Acceleration Sensor (HACCEL)"
 
 config HACCEL

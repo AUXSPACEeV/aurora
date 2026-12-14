@@ -50,3 +50,16 @@ from pressure readings.
 ```{doxygengroup} lib_baro
    :content-only:
 ```
+
+## Battery Voltage
+
+Publishes battery voltage samples from the `auxspace,vbat` chosen node on
+`vbat_data_chan` (`CONFIG_VBAT`, on by default when the node is enabled).
+The application decides when to sample; the sensor_board samples every
+500 ms from the flight loop. Readers in other threads, such as the
+{ref}`MCUmgr sensors command <mgmt>`, subscribe to the channel instead of
+touching the ADC.
+
+```{doxygengroup} lib_vbat
+   :content-only:
+```

@@ -31,6 +31,8 @@
 #include <aurora/lib/state/config.h>
 #include <aurora/lib/state/state.h>
 
+#include "aurora_mgmt_internal.h"
+
 LOG_MODULE_DECLARE(aurora_mgmt, CONFIG_AURORA_MGMT_LOG_LEVEL);
 
 /** Longest threshold or state name, NUL included. */
@@ -376,6 +378,12 @@ static const struct mgmt_handler aurora_mgmt_handlers[] = {
 		.mh_read = threshold_info_read,
 		.mh_write = NULL,
 	},
+#if defined(CONFIG_AURORA_MGMT_SENSORS)
+	[AURORA_MGMT_ID_SENSORS] = {
+		.mh_read = aurora_mgmt_sensors_read,
+		.mh_write = NULL,
+	},
+#endif
 };
 
 static struct mgmt_group aurora_mgmt_group = {

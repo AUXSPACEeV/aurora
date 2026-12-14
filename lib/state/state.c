@@ -57,6 +57,9 @@ static int fallback_sm_error_handler(enum sm_error_reason reason, void *args);
  *----------------------------------------------------------*/
 static enum sm_state current_state = SM_IDLE; /**< Active flight state. */
 static struct sm_inputs last_inputs; /**< Last inputs evaluated by the backend. */
+static int64_t last_inputs_ms = -1; /**< Uptime of last_inputs, -1 = none yet. */
+/** Guards last_inputs and last_inputs_ms: readers run in other threads. */
+static struct k_spinlock inputs_lock;
 
 static struct k_spinlock err_lock; /**< Spinlock protecting error callback invocation. */
 static struct sm_error_handling_args err_hdl = {
@@ -235,7 +238,10 @@ int sm_set_thresholds(const struct sm_thresholds *cfg)
 void sm_deinit(void)
 {
 	sm_backend_deinit();
-	memset(&last_inputs, 0, sizeof(last_inputs));
+	K_SPINLOCK(&inputs_lock) {
+		memset(&last_inputs, 0, sizeof(last_inputs));
+		last_inputs_ms = -1;
+	}
 	sm_event("state machine reset");
 	current_state = SM_IDLE;
 	err_reason = SM_ERR_UNKNOWN;
@@ -297,7 +303,11 @@ void sm_update(const struct sm_inputs *inputs)
 
 	sm_backend_step(&in, previous_altitude);
 	previous_altitude = in.altitude;
-	last_inputs = in;
+
+	K_SPINLOCK(&inputs_lock) {
+		last_inputs = in;
+		last_inputs_ms = k_uptime_get();
+	}
 }
 
 /* sm_update_force – see state.h */
@@ -317,9 +327,16 @@ enum sm_state sm_get_state(void)
 }
 
 /* sm_get_inputs – see state.h */
-void sm_get_inputs(struct sm_inputs *out)
+int64_t sm_get_inputs(struct sm_inputs *out)
 {
-	*out = last_inputs;
+	int64_t ms = -1;
+
+	K_SPINLOCK(&inputs_lock) {
+		*out = last_inputs;
+		ms = last_inputs_ms;
+	}
+
+	return ms;
 }
 
 /* sm_error_reason_str – see state.h */

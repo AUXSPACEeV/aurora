@@ -22,7 +22,7 @@
  *   stock ones such as "os reset" - unless the vehicle is on the ground
  *   and safe, see @ref aurora_mgmt_writable.  Reads always pass.
  * - The "aurora" group (@c CONFIG_AURORA_MGMT) exposes the state machine
- *   status and the flight thresholds.
+ *   status, the flight thresholds and a sensor snapshot.
  *
  * Commands of the aurora group (CBOR maps, SMP version 2; the full request
  * and response layout is in doc/lib/mgmt.md):
@@ -31,6 +31,8 @@
  * - thresholds (read): the running thresholds as values: {NAME: int}.
  * - thresholds (write): values, defaults, save; responds values, saved.
  * - threshold_info (read): name, unit, desc, min, max, default per field.
+ * - sensors (read): uptime_ms and the latest imu, baro, flight and vbat
+ *   samples, each with its age_ms; integers in thousandths of the unit.
  *
  * A thresholds write is all-or-nothing: every name and range is checked
  * before anything is applied.  It starts from the running set, or from the
@@ -46,6 +48,7 @@ enum aurora_mgmt_id {
 	AURORA_MGMT_ID_STATE = 0,          /**< State machine status. */
 	AURORA_MGMT_ID_THRESHOLDS = 1,     /**< Read / write the thresholds. */
 	AURORA_MGMT_ID_THRESHOLD_INFO = 2, /**< Names, units and limits. */
+	AURORA_MGMT_ID_SENSORS = 3,        /**< Latest sample of every source. */
 };
 
 /**
