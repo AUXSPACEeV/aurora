@@ -15,6 +15,7 @@ support it yet. Two parts live in `lib/mgmt`:
 |------|---------|---------|
 | Flight lock | always on with MCUmgr and the state machine | Refuses every SMP write unless the vehicle is on the ground and safe. |
 | aurora group | `CONFIG_AURORA_MGMT` | State machine status, the flight thresholds and a sensor snapshot (`CONFIG_AURORA_MGMT_SENSORS`). |
+| Log files | `CONFIG_AURORA_MGMT_FILES` | Read-only download of the log directories, through MCUmgr's file group. |
 
 ## Flight Lock
 
@@ -29,7 +30,12 @@ state machine is:
 - landed: neither on the pad nor in flight, and not in `SM_ERROR`, which
   may have been entered mid-flight.
 
-**Reads always pass**, so a ground station can watch an armed vehicle.
+**Reads pass**, so a ground station can watch an armed vehicle, with one
+exception: **reads of the SD card** (the file group and the `files`
+command) are refused the same way. They compete with the flight logger for
+the card, and a stalled write costs flight data. The check runs on every
+request, so a download that is running when the vehicle arms stops at its
+next chunk.
 `os echo` is a write by protocol, but harmless, and is always allowed as a
 connectivity check.
 
@@ -48,6 +54,7 @@ leaves to applications). Payloads are CBOR maps, SMP version 2.
 | 1 | `thresholds` | write | `values`: `{NAME: int}`, `defaults`: bool, `save`: bool | `values`, `saved` |
 | 2 | `threshold_info` | read | - | `fields`: list of `{name, unit, desc, min, max, default}` |
 | 3 | `sensors` | read | - | `uptime_ms` and one map per source, see below |
+| 4 | `files` | read | `dir`, `start` | without `dir`: `dirs`; with it: `files`: list of `{name, size}`, `next` |
 
 `writable` in the `state` response tells a tool whether the flight lock
 currently lets writes through.
@@ -119,6 +126,34 @@ sensor channel, so polling cannot make a sensor publish fail. The
 response is a snapshot: polling it is limited by the round trip over the
 shell, not by the sensor rates.
 
+### Log Files
+
+The data logger, the state machine audit and the file log backend write to
+the SD card. With `CONFIG_AURORA_MGMT_FILES` (on by default when
+`CONFIG_MCUMGR_GRP_FS` is enabled), a ground tool can download their files
+without taking the card out:
+
+- `files` without `dir` returns the exposed directories. They come from the
+  `CONFIG_AURORA_MGMT_FILES_*_DIR` options, which default to the directories
+  of the data logger, the audit and the log backend.
+- `files` with `dir` lists the files directly in it, with their sizes, as
+  many as fit into one response. If more follow, `next` is the `start` to
+  ask for next. A file created or deleted between two pages can shift the
+  rest of the listing by one.
+- MCUmgr's file group (fs_mgmt) downloads a file in chunks of about 1.4 KiB
+  from any offset, and computes a CRC32 over any byte range.
+
+Only files directly in an exposed directory can be read. Every other path,
+and every upload, is refused with `MGMT_ERR_EACCESSDENIED` (rc 11).
+fs_mgmt has no delete command, so the card cannot be changed over SMP.
+
+A file that is still being written can be read. The download sees it as of
+the writer's last sync, about once per second for the flight log.
+
+[`aurora_logs.py`](/tools/aurora_logs.md) lists and downloads the files,
+verifies every download against the device's CRC32, resumes interrupted
+downloads and fetches only a time window of a large flight log.
+
 ### Errors
 
 Generic errors use the stock MCUmgr codes in `rc`, so any client can
@@ -129,6 +164,7 @@ show them:
 | 1 (`EUNKNOWN`) | The state machine rejected the thresholds for an unexpected reason. |
 | 3 (`EINVAL`) | Malformed request, or neither `values` nor `defaults` given. |
 | 6 (`EBADSTATE`) | Refused by the flight lock, or not in `IDLE`. |
+| 11 (`EACCESSDENIED`) | `files` or a file request for a path outside the exposed log directories, or an upload. |
 
 Errors specific to the group come back as `err: {group, rc}` with the
 `rc` values from `enum aurora_mgmt_err`. The two field errors also name
