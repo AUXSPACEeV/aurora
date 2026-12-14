@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <math.h>
 #include <string.h>
 
 #include <zcbor_decode.h>
@@ -25,9 +26,12 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/ztest.h>
 
+#include <aurora/lib/baro.h>
+#include <aurora/lib/imu.h>
 #include <aurora/lib/mgmt.h>
 #include <aurora/lib/state/config.h>
 #include <aurora/lib/state/state.h>
+#include <aurora/lib/vbat.h>
 
 #define SMP_HDR_LEN        8
 #define SMP_VERSION_2      1
@@ -66,6 +70,17 @@ struct rsp {
 	int32_t t_m_default;
 
 	bool has_echo;
+
+	/* sensors: every number in thousandths, nulls counted in n_nil */
+	int64_t uptime_ms;
+	bool has_imu, has_baro, has_flight, has_vbat;
+	int64_t imu_age, accel[3], gyro[3];
+	int64_t baro_age, pressure, temperature;
+	int64_t flight_age, altitude, velocity, acceleration, accel_vert;
+	int64_t orientation[3];
+	bool calibrated;
+	int64_t vbat_age, voltage;
+	size_t n_nil;
 };
 
 static uint8_t seq;
@@ -168,6 +183,60 @@ static bool decode_fields(zcbor_state_t *zsd, struct rsp *r)
 	return ok && zcbor_list_end_decode(zsd);
 }
 
+/** @brief A number in a sensors map: an int, or null (counted). */
+static bool decode_num(zcbor_state_t *zsd, int64_t *dst, struct rsp *r)
+{
+	if (zsd->payload < zsd->payload_end && *zsd->payload == 0xf6) {
+		r->n_nil++;
+		return zcbor_nil_expect(zsd, NULL);
+	}
+
+	return zcbor_int64_decode(zsd, dst);
+}
+
+/** @brief One key of a sensors map: a number, or a list of @c n numbers. */
+struct num_key {
+	const char *key;
+	int64_t *dst;
+	size_t n; /* 0 = plain number */
+};
+
+static bool decode_nums(zcbor_state_t *zsd, struct rsp *r,
+			const struct num_key *keys, size_t n_keys)
+{
+	bool ok = zcbor_map_start_decode(zsd);
+
+	while (ok && !zcbor_array_at_end(zsd)) {
+		const struct num_key *k = NULL;
+		struct zcbor_string key;
+
+		ok = zcbor_tstr_decode(zsd, &key);
+		for (size_t i = 0; ok && i < n_keys; i++) {
+			if (key_is(&key, keys[i].key)) {
+				k = &keys[i];
+			}
+		}
+
+		if (!ok) {
+			break;
+		} else if (k == NULL && key_is(&key, "calibrated")) {
+			ok = zcbor_bool_decode(zsd, &r->calibrated);
+		} else if (k == NULL) {
+			zassert_unreachable("unexpected key %.*s", (int)key.len, key.value);
+		} else if (k->n == 0) {
+			ok = decode_num(zsd, k->dst, r);
+		} else {
+			ok = zcbor_list_start_decode(zsd);
+			for (size_t i = 0; ok && i < k->n; i++) {
+				ok = decode_num(zsd, &k->dst[i], r);
+			}
+			ok = ok && zcbor_list_end_decode(zsd);
+		}
+	}
+
+	return ok && zcbor_map_end_decode(zsd);
+}
+
 static void parse(const struct net_buf *nb, struct rsp *r)
 {
 	bool ok;
@@ -211,6 +280,46 @@ static void parse(const struct net_buf *nb, struct rsp *r)
 			ok = decode_values(zsd, r);
 		} else if (key_is(&key, "fields")) {
 			ok = decode_fields(zsd, r);
+		} else if (key_is(&key, "uptime_ms")) {
+			ok = zcbor_int64_decode(zsd, &r->uptime_ms);
+		} else if (key_is(&key, "imu")) {
+			const struct num_key k[] = {
+				{ "age_ms", &r->imu_age, 0 },
+				{ "accel", r->accel, 3 },
+				{ "gyro", r->gyro, 3 },
+			};
+
+			ok = decode_nums(zsd, r, k, ARRAY_SIZE(k));
+			r->has_imu = true;
+		} else if (key_is(&key, "baro")) {
+			const struct num_key k[] = {
+				{ "age_ms", &r->baro_age, 0 },
+				{ "pressure", &r->pressure, 0 },
+				{ "temperature", &r->temperature, 0 },
+			};
+
+			ok = decode_nums(zsd, r, k, ARRAY_SIZE(k));
+			r->has_baro = true;
+		} else if (key_is(&key, "flight")) {
+			const struct num_key k[] = {
+				{ "age_ms", &r->flight_age, 0 },
+				{ "altitude", &r->altitude, 0 },
+				{ "velocity", &r->velocity, 0 },
+				{ "acceleration", &r->acceleration, 0 },
+				{ "accel_vert", &r->accel_vert, 0 },
+				{ "orientation", r->orientation, 3 },
+			};
+
+			ok = decode_nums(zsd, r, k, ARRAY_SIZE(k));
+			r->has_flight = true;
+		} else if (key_is(&key, "vbat")) {
+			const struct num_key k[] = {
+				{ "age_ms", &r->vbat_age, 0 },
+				{ "voltage", &r->voltage, 0 },
+			};
+
+			ok = decode_nums(zsd, r, k, ARRAY_SIZE(k));
+			r->has_vbat = true;
 		} else if (key_is(&key, "r")) {
 			ok = zcbor_any_skip(zsd, NULL);
 			r->has_echo = true;
@@ -595,4 +704,123 @@ ZTEST(aurora_mgmt, test_lock_allows_echo_when_armed)
 
 	zassert_false(r.has_rc || r.has_err);
 	zassert_true(r.has_echo);
+}
+
+/*-----------------------------------------------------------
+ * sensors
+ *----------------------------------------------------------*/
+
+static void publish_samples(void)
+{
+	const struct imu_data imu = {
+		.accel = { { 1, 500000 }, { -9, -810000 }, { 0, 0 } },
+		.gyro = { { 0, 123456 }, { 0, -1000 }, { 2, 0 } },
+	};
+	const struct baro_data baro = {
+		.pressure = { 101, 325000 },
+		.temperature = { 23, 450000 },
+	};
+	const struct vbat_data vbat = { .voltage = { 7, 920000 } };
+
+	zassert_ok(zbus_chan_pub(&imu_data_chan, &imu, K_SECONDS(1)));
+	zassert_ok(zbus_chan_pub(&baro_data_chan, &baro, K_SECONDS(1)));
+	zassert_ok(zbus_chan_pub(&vbat_data_chan, &vbat, K_SECONDS(1)));
+}
+
+static void flight_update(double acceleration)
+{
+	const struct sm_inputs in = {
+		.calibrated = 1,
+		.altitude = 12.3456,
+		.acceleration = acceleration,
+		.accel_vert = -0.5,
+		.orientation = { 90.0, -1.25, 0.0004 },
+	};
+
+	sm_update(&in);
+}
+
+ZTEST(aurora_mgmt, test_sensors_values)
+{
+	struct rsp r;
+
+	publish_samples();
+	flight_update(9.81);
+	aurora_read(AURORA_MGMT_ID_SENSORS, &r);
+
+	zassert_false(r.has_rc || r.has_err);
+	zassert_true(r.has_imu && r.has_baro && r.has_flight && r.has_vbat);
+	zassert_true(r.uptime_ms > 0);
+
+	zassert_equal(r.accel[0], 1500);
+	zassert_equal(r.accel[1], -9810);
+	zassert_equal(r.accel[2], 0);
+	zassert_equal(r.gyro[0], 123);
+	zassert_equal(r.gyro[1], -1);
+	zassert_equal(r.gyro[2], 2000);
+
+	zassert_equal(r.pressure, 101325, "pressure %lld Pa", r.pressure);
+	zassert_equal(r.temperature, 23450);
+
+	zassert_equal(r.altitude, 12346, "altitude %lld mm", r.altitude);
+	zassert_equal(r.acceleration, 9810);
+	zassert_equal(r.accel_vert, -500);
+	zassert_equal(r.orientation[0], 90000);
+	zassert_equal(r.orientation[1], -1250);
+	zassert_equal(r.orientation[2], 0);
+	zassert_true(r.calibrated);
+
+	zassert_equal(r.voltage, 7920);
+	zassert_equal(r.n_nil, 0);
+}
+
+ZTEST(aurora_mgmt, test_sensors_age)
+{
+	struct rsp r;
+
+	publish_samples();
+	flight_update(9.81);
+	k_msleep(50);
+	aurora_read(AURORA_MGMT_ID_SENSORS, &r);
+
+	zassert_true(r.imu_age >= 50 && r.imu_age < 1000, "imu age %lld", r.imu_age);
+	zassert_true(r.baro_age >= 50 && r.baro_age < 1000);
+	zassert_true(r.flight_age >= 50 && r.flight_age < 1000);
+	zassert_true(r.vbat_age >= 50 && r.vbat_age < 1000);
+}
+
+ZTEST(aurora_mgmt, test_sensors_no_flight_before_update)
+{
+	struct rsp r;
+
+	/* mgmt_before() reset the state machine; no sm_update() since. */
+	aurora_read(AURORA_MGMT_ID_SENSORS, &r);
+
+	zassert_false(r.has_rc || r.has_err);
+	zassert_true(r.uptime_ms > 0);
+	zassert_false(r.has_flight);
+}
+
+ZTEST(aurora_mgmt, test_sensors_non_finite_is_null)
+{
+	struct rsp r;
+
+	flight_update(NAN);
+	aurora_read(AURORA_MGMT_ID_SENSORS, &r);
+
+	zassert_true(r.has_flight);
+	zassert_equal(r.n_nil, 1, "%zu nulls", r.n_nil);
+	zassert_equal(r.altitude, 12346, "other fields still encoded");
+}
+
+ZTEST(aurora_mgmt, test_sensors_readable_in_flight)
+{
+	struct rsp r;
+
+	flight_update(9.81);
+	sm_update_force(SM_BOOST);
+	aurora_read(AURORA_MGMT_ID_SENSORS, &r);
+
+	zassert_false(r.has_rc || r.has_err);
+	zassert_true(r.has_flight);
 }

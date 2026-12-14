@@ -20,6 +20,7 @@
 #include <aurora/lib/data_logger.h>
 #include <aurora/lib/notify.h>
 #include <aurora/lib/state/state.h>
+#include <aurora/lib/vbat.h>
 
 #if defined(CONFIG_AURORA_PAD_LINK)
 #include <aurora/lib/pad_link.h>
@@ -219,48 +220,42 @@ void log_flight_telemetry(void)
 	log_enqueue(&or_dp);
 }
 
-#if DT_HAS_CHOSEN(auxspace_vbat)
+#endif /* CONFIG_DATA_LOGGER_BIN */
+
+#if defined(CONFIG_VBAT) && DT_HAS_CHOSEN(auxspace_vbat)
 /* Battery voltage changes slowly; cap the ADC sample rate independently of
  * the (much faster) state-machine telemetry cadence.
  */
-#define LOG_VBAT_PERIOD_MS 500
+#define VBAT_PERIOD_MS 500
 
 static const struct device *const vbat_dev = DEVICE_DT_GET(DT_CHOSEN(auxspace_vbat));
 
-void log_vbat_telemetry(void)
+void update_vbat(void)
 {
 	static int64_t next_sample_ms;
+	struct vbat_data vbat;
 
 	int64_t now = k_uptime_get();
 	if (now < next_sample_ms) {
 		return;
 	}
-	next_sample_ms = now + LOG_VBAT_PERIOD_MS;
+	next_sample_ms = now + VBAT_PERIOD_MS;
 
-	if (!device_is_ready(vbat_dev)) {
+	if (!device_is_ready(vbat_dev) || vbat_measure(vbat_dev, &vbat) != 0) {
 		return;
 	}
 
-	struct sensor_value voltage;
-	if (sensor_sample_fetch(vbat_dev) != 0 ||
-	    sensor_channel_get(vbat_dev, SENSOR_CHAN_VOLTAGE, &voltage) != 0) {
-		LOG_WRN("vbat read failed");
-		return;
-	}
-
+#if defined(CONFIG_DATA_LOGGER_BIN)
 	struct datapoint dp = {
 		.timestamp_ns = k_ticks_to_ns_floor64(k_uptime_ticks()),
 		.type = AURORA_DATA_VBAT,
 		.channel_count = 1,
-		.channels = {voltage},
+		.channels = {vbat.voltage},
 	};
 	log_enqueue(&dp);
+#endif /* CONFIG_DATA_LOGGER_BIN */
 }
-#else
-/* No battery-sense node in the devicetree — nothing to log. */
-void log_vbat_telemetry(void) {}
-#endif /* DT_HAS_CHOSEN(auxspace_vbat) */
-#endif
+#endif /* CONFIG_VBAT && DT_HAS_CHOSEN(auxspace_vbat) */
 
 #if defined(CONFIG_AURORA_PAD_LINK)
 

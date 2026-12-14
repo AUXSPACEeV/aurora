@@ -808,7 +808,7 @@ void state_machine_task(void *, void *, void *)
 			update_pad_link_data();
 
 			log_flight_telemetry();
-			log_vbat_telemetry();
+			update_vbat();
 
 			if (state != prev_state) {
 				handle_state_transition(prev_state, state);

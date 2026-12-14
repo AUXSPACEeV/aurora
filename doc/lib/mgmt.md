@@ -14,7 +14,7 @@ support it yet. Two parts live in `lib/mgmt`:
 | Part | Kconfig | Purpose |
 |------|---------|---------|
 | Flight lock | always on with MCUmgr and the state machine | Refuses every SMP write unless the vehicle is on the ground and safe. |
-| aurora group | `CONFIG_AURORA_MGMT` | State machine status and the flight thresholds. |
+| aurora group | `CONFIG_AURORA_MGMT` | State machine status, the flight thresholds and a sensor snapshot (`CONFIG_AURORA_MGMT_SENSORS`). |
 
 ## Flight Lock
 
@@ -47,6 +47,7 @@ leaves to applications). Payloads are CBOR maps, SMP version 2.
 | 1 | `thresholds` | read | - | `values`: `{NAME: int, ...}`, the running set |
 | 1 | `thresholds` | write | `values`: `{NAME: int}`, `defaults`: bool, `save`: bool | `values`, `saved` |
 | 2 | `threshold_info` | read | - | `fields`: list of `{name, unit, desc, min, max, default}` |
+| 3 | `sensors` | read | - | `uptime_ms` and one map per source, see below |
 
 `writable` in the `state` response tells a tool whether the flight lock
 currently lets writes through.
@@ -72,6 +73,51 @@ is applied, and one bad entry rejects the whole request.
 Thresholds only change in `IDLE`. After landing the flight lock lets
 writes through, but a thresholds write still fails with
 `MGMT_ERR_EBADSTATE`.
+
+### Sensor Snapshot
+
+`sensors` returns the latest sample of every source in one response, about
+250 bytes. It is a read, so the flight lock lets it through in every state,
+including in flight.
+
+```text
+{"uptime_ms": 81234,
+ "imu":    {"age_ms": 4, "accel": [120, -40, 9806], "gyro": [1, -2, 0]},
+ "baro":   {"age_ms": 7, "pressure": 101325, "temperature": 23450},
+ "flight": {"age_ms": 7, "altitude": 412, "velocity": -20,
+            "acceleration": 9810, "accel_vert": 30,
+            "orientation": [89120, 1200, -300], "calibrated": true},
+ "vbat":   {"age_ms": 210, "voltage": 7920}}
+```
+
+Every number is an integer in thousandths of the unit below, so no floats
+travel on the wire:
+
+| Map | Key | Unit on the wire | Source |
+|-----|-----|------------------|--------|
+| all | `age_ms` | ms since the sample was taken | |
+| `imu` | `accel` [x, y, z] | mm/s² | IMU, sensor frame |
+| `imu` | `gyro` [x, y, z] | mrad/s | IMU, sensor frame |
+| `baro` | `pressure` | Pa | barometer |
+| `baro` | `temperature` | m°C | barometer |
+| `flight` | `altitude` | mm above the pad | state machine inputs (Kalman-filtered with `CONFIG_FILTER`) |
+| `flight` | `velocity` | mm/s, vertical | state machine inputs |
+| `flight` | `acceleration` | mm/s², magnitude | state machine inputs |
+| `flight` | `accel_vert` | mm/s², vertical, gravity removed | state machine inputs |
+| `flight` | `orientation` [yaw, pitch, roll] | m° | state machine inputs |
+| `flight` | `calibrated` | bool | attitude calibration done |
+| `vbat` | `voltage` | mV | battery sense (`CONFIG_VBAT`) |
+
+A map is left out when its source is not built in or has not delivered a
+sample since boot (`flight`: since the state machine was started), so a
+tool must not expect all four. A `flight` value that is not a finite number
+comes back as `null`.
+
+The samples are copied when the sensors publish them, by zbus listeners in
+the flight thread. A request only reads those copies. It never holds a
+sensor channel, so polling cannot make a sensor publish fail. The
+response is a snapshot: polling it is limited by the round trip over the
+shell, not by the sensor rates.
 
 ### Errors
 
@@ -119,4 +165,5 @@ debug build with coredumps (`coredump.conf`) to investigate crashes there.
 
 `tests/lib/mgmt` runs every command through the real SMP stack over the
 dummy transport on `qemu_x86`, including the flight lock against
-`os reset`.
+`os reset` and the sensor snapshot, fed by publishing on the sensor
+channels.

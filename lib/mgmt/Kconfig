@@ -39,6 +39,14 @@ config AURORA_MGMT_GROUP_ID
 	  SMP group the aurora commands are registered under.  64 is the
 	  first ID MCUmgr leaves to applications (MGMT_GROUP_ID_PERUSER).
 
+config AURORA_MGMT_SENSORS
+	bool "sensors command"
+	default y
+	help
+	  Read-only snapshot of the latest IMU, barometer and battery
+	  samples and the state machine inputs (aurora command 3).  Sources
+	  that are not built in, or have not delivered yet, are left out.
+
 endif # AURORA_MGMT
 
 module = AURORA_MGMT

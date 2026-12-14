@@ -33,6 +33,7 @@
 #undef AURORA_STATE_BACKEND_INTERNAL
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /*-----------------------------------------------------------
  * State machine type
@@ -196,9 +197,14 @@ enum sm_type sm_get_type(void);
  *
  * Before the first sm_update() call the returned struct is zeroed.
  *
+ * Safe to call from any thread: the copy is taken under a lock, so it
+ * never mixes two updates.
+ *
  * @param out Destination struct, must be non-NULL.
+ * @return Uptime (ms) of the sm_update() that produced @p out, or -1
+ *         before the first one.
  */
-void sm_get_inputs(struct sm_inputs *out);
+int64_t sm_get_inputs(struct sm_inputs *out);
 
 /**
  * @brief Get the state machine armed state.

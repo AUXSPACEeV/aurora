@@ -11,13 +11,14 @@
 
 #include <stdbool.h>
 
+#include <zephyr/devicetree.h>
+
 #include <aurora/lib/baro.h>
 #include <aurora/lib/state/state.h>
 
 #if defined(CONFIG_DATA_LOGGER_BIN)
 void log_handle_flight_lifecycle(const enum sm_state prev_state, const enum sm_state state);
 void log_flight_telemetry(void);
-void log_vbat_telemetry(void);
 
 /**
  * @brief Open the flight log again after a watchdog reset on the pad.
@@ -37,9 +38,18 @@ void log_resume_flight_after_reset(const enum sm_state state);
 #else
 static inline void log_handle_flight_lifecycle(const enum sm_state prev_state, const enum sm_state state) {}
 static inline void log_flight_telemetry(void) {}
-static inline void log_vbat_telemetry(void) {}
 static inline void log_resume_flight_after_reset(const enum sm_state state) {}
 #endif /* CONFIG_DATA_LOGGER_BIN */
+
+/**
+ * @brief Sample the battery voltage (at most every 500 ms), publish it on
+ *        vbat_data_chan and log it.
+ */
+#if defined(CONFIG_VBAT) && DT_HAS_CHOSEN(auxspace_vbat)
+void update_vbat(void);
+#else
+static inline void update_vbat(void) {}
+#endif /* CONFIG_VBAT && DT_HAS_CHOSEN(auxspace_vbat) */
 
 #if defined(CONFIG_AURORA_PAD_LINK)
 void update_pad_link_data(void);

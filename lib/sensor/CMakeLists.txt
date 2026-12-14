@@ -15,6 +15,10 @@ if(CONFIG_BARO)
     zephyr_library_sources(baro.c)
 endif()
 
+if(CONFIG_VBAT)
+    zephyr_library_sources(vbat.c)
+endif()
+
 if(CONFIG_AURORA_FAKE_SENSORS)
     # Launch clock, flight profile and `sim` shell, shared by imu.c and baro.c.
     zephyr_library_sources(sim.c)
