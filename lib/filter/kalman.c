@@ -124,6 +124,7 @@ int filter_predict(struct filter *filter, int64_t dt, double a_vert)
 	return 0;
 }
 
+#if defined(CONFIG_DATA_LOGGER)
 static void log_filter(struct filter *filter, double y) {
 	struct datapoint dp = {
 		.timestamp_ns = k_ticks_to_ns_floor64(k_uptime_ticks()),
@@ -136,6 +137,7 @@ static void log_filter(struct filter *filter, double y) {
 
 	log_enqueue(&dp);
 }
+#endif /* CONFIG_DATA_LOGGER_BIN */
 
 /* filter_update – see filter.h */
 int filter_update(struct filter *filter, double z)
