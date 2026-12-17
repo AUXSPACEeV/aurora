@@ -30,11 +30,13 @@
  * The partition is treated as a circular ring. Frames are written
  * sequentially; when the writer hits the partition end it wraps back to
  * offset 0, overwriting the oldest pre-boost frame. On
- * @ref data_logger_event(DLE_BOOST) the formatter captures the seq
- * number of the next-to-be-written frame and from then on caps the
- * writer at @c ring_frames post-boost commits — the cap point is
- * exactly where the next write would clobber the BOOST frame, so the
- * BOOST frame and everything between BOOST and the cap are preserved.
+ * @ref data_logger_event(DLE_BOOST) the formatter starts a fresh frame,
+ * captures its seq and from then on caps the writer at @c ring_frames
+ * post-boost commits — the cap point is exactly where the next write would
+ * clobber the BOOST frame, so the BOOST frame and everything between BOOST
+ * and the cap are preserved.  The BOOST frame repeats the flight's
+ * metadata (@ref AURORA_BIN_FRAME_FLAG_META_COPY), since the original
+ * pre-boost one does not survive a wrap.
  *
  * The post-landed pad is implemented by the upstream caller scheduling
  * @c data_logger_close some milliseconds after DLE_LANDED; the writer
@@ -138,6 +140,12 @@ struct bin_ctx {
 
 /* Single live instance — see file comment. */
 static struct bin_ctx g_bin_ctx;
+
+/* The last metadata text written before BOOST, re-written as the first
+ * post-boost frame (see bin_on_event).  Sized like a frame's payload so the
+ * copy is never shorter than the original.
+ */
+static char bin_meta_copy[BIN_FRAME_SIZE - BIN_HDR_SIZE];
 static atomic_t g_bin_open = ATOMIC_INIT(0);
 
 /* Free pool: indices of buffers ready to be filled by the producer.
@@ -190,9 +198,9 @@ static void bin_writer_fn(void *p1, void *p2, void *p3)
 			 * point so the BOOST frame and the post-boost capture
 			 * remain intact.
 			 *
-			 * Frames with seq < boost_seq are pre-boost in-flight
-			 * buffers (the active buffer at the moment of BOOST
-			 * still carries a pre-boost seq); they are written
+			 * Frames with seq < boost_seq are pre-boost buffers
+			 * still queued when BOOST fired (bin_on_boost hands
+			 * over the partly filled one); they are written
 			 * normally at write_offset so the boundary lands
 			 * cleanly on flash.
 			 */
@@ -411,6 +419,7 @@ static int bin_init(struct data_logger *logger, const char *path)
 	ctx->ring_frames  = (uint32_t)(BIN_FLASH_AREA_SIZE / BIN_FRAME_SIZE);
 	ctx->active_idx   = -1;
 	atomic_set(&ctx->boost_seq_or_max, BIN_BOOST_NOT_SEEN);
+	bin_meta_copy[0] = '\0';
 
 	/* Drop any leftovers from a prior aborted session and re-prime the
 	 * free pool with every buffer.
@@ -521,8 +530,9 @@ static int bin_flush(struct data_logger *logger)
 	return err;
 }
 
-/* The metadata gets a frame of its own.  Being a pre-boost frame, it is
- * overwritten if the ring wraps before BOOST; the linear backends keep it.
+/* The metadata gets a frame of its own.  A pre-boost frame is overwritten
+ * once the ring wraps, before BOOST or during a long flight, so the text is
+ * also kept in RAM for bin_on_event to write again after BOOST.
  */
 static int bin_write_meta(struct data_logger *logger, const char *text)
 {
@@ -531,6 +541,11 @@ static int bin_write_meta(struct data_logger *logger, const char *text)
 
 	if (ctx == NULL) {
 		return -EINVAL;
+	}
+
+	if (atomic_get(&ctx->boost_seq_or_max) == BIN_BOOST_NOT_SEEN) {
+		strncpy(bin_meta_copy, text, sizeof(bin_meta_copy) - 1U);
+		bin_meta_copy[sizeof(bin_meta_copy) - 1U] = '\0';
 	}
 
 	if (bin_bufs[ctx->active_idx].used > BIN_HDR_SIZE) {
@@ -546,7 +561,44 @@ static int bin_write_meta(struct data_logger *logger, const char *text)
 	return bin_rotate(ctx);
 }
 
-/* DLE_BOOST: capture the seq number of the next-to-be-written frame.
+/* Start the post-boost slice on a fresh frame and open it with a copy of
+ * the flight's metadata.  The cap keeps the first post-boost frame on flash
+ * for good, so the metadata survives however far the ring wraps.
+ */
+static int bin_on_boost(struct bin_ctx *ctx)
+{
+	int rc;
+
+	if (atomic_get(&ctx->boost_seq_or_max) != BIN_BOOST_NOT_SEEN) {
+		return 0;
+	}
+
+	/* The pre-boost records go out in a frame of their own. */
+	if (bin_bufs[ctx->active_idx].used > BIN_HDR_SIZE) {
+		rc = bin_rotate(ctx);
+		if (rc != 0) {
+			return rc;
+		}
+	}
+
+	struct bin_buf *b = &bin_bufs[ctx->active_idx];
+	const uint32_t boost_seq =
+		((const struct aurora_bin_frame_header *)b->data)->seq;
+
+	atomic_set(&ctx->boost_seq_or_max, (atomic_val_t)boost_seq);
+	LOG_INF("bin: BOOST captured at seq=%u", boost_seq);
+
+	if (bin_meta_copy[0] == '\0') {
+		return 0;
+	}
+
+	((struct aurora_bin_frame_header *)b->data)->flags |=
+		AURORA_BIN_FRAME_FLAG_META_COPY;
+	b->used = bin_meta_fill(b->data, BIN_FRAME_SIZE, bin_meta_copy);
+	return bin_rotate(ctx);
+}
+
+/* DLE_BOOST: see bin_on_boost; the frame it opens is the BOOST frame.
  * From here on the writer thread treats the partition as linear-with-cap
  * — it keeps wrapping forward until ring_frames post-boost frames have
  * been committed, then drops everything else so the BOOST frame and the
@@ -569,10 +621,7 @@ static int bin_on_event(struct data_logger *logger, enum data_logger_event ev)
 
 	switch (ev) {
 	case DLE_BOOST:
-		(void)atomic_cas(&ctx->boost_seq_or_max, BIN_BOOST_NOT_SEEN,
-				 (atomic_val_t)ctx->next_seq);
-		LOG_INF("bin: BOOST captured at seq=%u", ctx->next_seq);
-		break;
+		return bin_on_boost(ctx);
 	case DLE_LANDED:
 		LOG_INF("bin: LANDED at seq=%u", ctx->next_seq);
 		break;

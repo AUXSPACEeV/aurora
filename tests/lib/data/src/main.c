@@ -1223,6 +1223,121 @@ ZTEST(data_logger_convert, test_bin_to_csv_meta)
 	zassert_not_null(strstr(rearm, "26.500000"), NULL);
 }
 
+static int count_substr(const char *hay, const char *needle)
+{
+	int n = 0;
+
+	for (const char *p = strstr(hay, needle); p != NULL;
+	     p = strstr(p + 1, needle)) {
+		n++;
+	}
+	return n;
+}
+
+#define RT_META_HEAD "# fw=ring\ntimestamp_ns,"
+
+/**
+ * @brief The metadata survives a ring that wraps on the pad.
+ *
+ * Enough pre-boost records to overwrite the whole ring, metadata frame
+ * included; the copy written at BOOST must take its place above the header.
+ */
+ZTEST(data_logger_convert, test_convert_meta_survives_wrap)
+{
+	static char buf[8192];
+	const struct flash_area *fa;
+
+	zassert_ok(flash_area_open(RT_FLIGHT_LOG_ID, &fa), NULL);
+	const size_t ring_frames = fa->fa_size / CONFIG_DATA_LOGGER_BIN_FRAME_SIZE;
+	flash_area_close(fa);
+
+	const size_t recs_per_frame =
+		(CONFIG_DATA_LOGGER_BIN_FRAME_SIZE -
+		 sizeof(struct aurora_bin_frame_header)) /
+		sizeof(struct aurora_bin_record);
+	struct datapoint dp = {
+		.timestamp_ns  = 1ULL,
+		.type          = AURORA_DATA_BARO,
+		.channel_count = 1,
+	};
+
+	zassert_ok(data_logger_init(&rt_logger, "rt",
+				    &data_logger_bin_formatter), NULL);
+	zassert_ok(data_logger_write_meta(&rt_logger, "fw=ring\n"), NULL);
+	zassert_ok(data_logger_start(&rt_logger), NULL);
+
+	for (size_t i = 0; i < (ring_frames + 2) * recs_per_frame; i++) {
+		dp.channels[0].val1 = (int32_t)(i % 1000);
+		zassert_ok(data_logger_write(&rt_logger, &dp), NULL);
+	}
+
+	zassert_ok(data_logger_event(&rt_logger, DLE_BOOST), NULL);
+	dp.channels[0].val1 = 7777;
+	zassert_ok(data_logger_write(&rt_logger, &dp), NULL);
+	zassert_ok(data_logger_close(&rt_logger), NULL);
+
+	zassert_ok(data_logger_convert(&data_logger_csv_formatter,
+				       RT_CSV_PATH), NULL);
+
+	zassert_true(read_file(RT_CSV_PATH, buf, sizeof(buf)) > 0, NULL);
+	zassert_equal(strncmp(buf, RT_META_HEAD, strlen(RT_META_HEAD)), 0,
+		      "The BOOST copy must head the CSV:\n%.200s", buf);
+	zassert_equal(count_substr(buf, "# fw=ring"), 1, NULL);
+	zassert_not_null(strstr(buf, "7777.000000"), NULL);
+}
+
+/**
+ * @brief The BOOST copy is written, but not listed when the original
+ *        survived.
+ */
+ZTEST(data_logger_convert, test_convert_meta_copy_not_repeated)
+{
+	static uint8_t frame[CONFIG_DATA_LOGGER_BIN_FRAME_SIZE];
+	const struct aurora_bin_frame_header *h =
+		(const struct aurora_bin_frame_header *)frame;
+	const struct flash_area *fa;
+	char buf[1024];
+	struct datapoint dp = {
+		.timestamp_ns  = 1ULL,
+		.type          = AURORA_DATA_BARO,
+		.channel_count = 1,
+		.channels = {{.val1 = 11, .val2 = 0}},
+	};
+
+	zassert_ok(data_logger_init(&rt_logger, "rt",
+				    &data_logger_bin_formatter), NULL);
+	zassert_ok(data_logger_write_meta(&rt_logger, "fw=ring\n"), NULL);
+	zassert_ok(data_logger_start(&rt_logger), NULL);
+	zassert_ok(data_logger_write(&rt_logger, &dp), NULL);
+	zassert_ok(data_logger_event(&rt_logger, DLE_BOOST), NULL);
+	/* Another type, so the CSV does not merge both into one cell. */
+	dp.type = AURORA_DATA_IMU_ACCEL;
+	dp.channels[0].val1 = 22;
+	zassert_ok(data_logger_write(&rt_logger, &dp), NULL);
+	zassert_ok(data_logger_close(&rt_logger), NULL);
+
+	/* seq 0 metadata, 1 the pre-boost record, 2 the copy. */
+	zassert_ok(flash_area_open(RT_FLIGHT_LOG_ID, &fa), NULL);
+	zassert_ok(flash_area_read(fa, 2 * sizeof(frame), frame,
+				   sizeof(frame)), NULL);
+	flash_area_close(fa);
+	zassert_equal(h->seq, 2U, NULL);
+	zassert_equal(h->flags, AURORA_BIN_FRAME_FLAG_META |
+				AURORA_BIN_FRAME_FLAG_META_COPY, NULL);
+	zassert_str_equal((const char *)frame + sizeof(*h), "fw=ring\n");
+
+	zassert_ok(data_logger_convert(&data_logger_csv_formatter,
+				       RT_CSV_PATH), NULL);
+
+	zassert_true(read_file(RT_CSV_PATH, buf, sizeof(buf)) > 0, NULL);
+	zassert_equal(strncmp(buf, RT_META_HEAD, strlen(RT_META_HEAD)), 0,
+		      "%s", buf);
+	zassert_equal(count_substr(buf, "# fw=ring"), 1,
+		      "The copy must not repeat the original:\n%s", buf);
+	zassert_not_null(strstr(buf, "11.000000"), NULL);
+	zassert_not_null(strstr(buf, "22.000000"), NULL);
+}
+
 /**
  * @brief Frames left by an earlier boot's flight do not hide the new one.
  *

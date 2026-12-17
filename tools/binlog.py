@@ -27,7 +27,9 @@ little-endian.
 
 A frame whose ``flags`` carry ``FLAG_META`` holds no records but
 NUL-terminated ``key=value`` lines describing the flight (firmware,
-thresholds, calibration); see :attr:`Segment.meta`.
+thresholds, calibration); see :attr:`Segment.meta`.  ``FLAG_META_COPY``
+marks the repeat the flash ring writes at BOOST, which stands in for an
+original that the ring overwrote.
 
 This module also carries readers for the converter's text outputs
 (``.csv`` and ``.influx``) so a whole ``DATA`` directory can be loaded
@@ -69,6 +71,7 @@ RECORD_SIZE = 32
 DP_MAX_CHANNELS = 3
 RECORD_END = 0xFF
 FLAG_META = 0x0001
+FLAG_META_COPY = 0x0002
 
 #: Default ``CONFIG_DATA_LOGGER_BIN_FRAME_SIZE``.
 DEFAULT_FRAME_SIZE = 4096
@@ -262,6 +265,19 @@ def detect_frame_size(raw, hint=None):
     return None
 
 
+def _meta_frames(hdrs, meta_idx):
+    """Drop BOOST copies of the metadata unless the original is gone.
+
+    Mirrors convert.c: a copy is only used as the segment's first
+    metadata frame.
+    """
+    if meta_idx.size == 0:
+        return meta_idx
+    use = (hdrs["flags"][meta_idx] & FLAG_META_COPY) == 0
+    use[0] = True
+    return meta_idx[use]
+
+
 def _decode_meta(grid, frame_idx):
     """Parse the ``key=value`` text of each metadata frame in ``frame_idx``."""
     out = []
@@ -391,7 +407,7 @@ def read_binary_log(path, frame_size=None, split_segments=True):
             streams=streams,
             record_count=count,
             split_reason=reason,
-            meta=_decode_meta(grid, sel[is_meta]),
+            meta=_decode_meta(grid, _meta_frames(hdrs, sel[is_meta])),
         ))
 
     return BinLog(path=path, frame_size=frame_size, segments=segments,
