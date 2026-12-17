@@ -21,9 +21,11 @@
  *      (different flight, bad magic, gap, or out-of-order seq).
  *
  * Metadata frames (@ref AURORA_BIN_FRAME_FLAG_META) are handed to the
- * output formatter's @c write_meta hook where they occur in the stream.
- * When the window opens with one, it is emitted before @c write_header so
- * a CSV file starts with its metadata comments.
+ * output formatter's @c write_meta hook.  The window's first one is
+ * emitted before @c write_header so a CSV file starts with its metadata
+ * comments; later ones go out where they occur in the stream.  Copies
+ * (@ref AURORA_BIN_FRAME_FLAG_META_COPY) are only ever used as that first
+ * one, so a flight whose original survived does not list it twice.
  *
  * Memory usage is bounded: only one frame and one record-decoded
  * @ref datapoint are held in RAM at a time, regardless of log length.
@@ -214,6 +216,43 @@ static int find_window_start(size_t total_size,
 	return 0;
 }
 
+/* Find the window's first metadata frame by walking its headers the same
+ * way the main loop does.  On success convert_frame holds that frame and
+ * *out_seq its seq; -ENOENT if the window has none.
+ *
+ * On the flash ring the original can have been overwritten, leaving only
+ * the copy written at BOOST deep inside the window; this is what still
+ * puts the metadata above the header.
+ */
+static int find_window_meta(size_t total_size, off_t off, uint32_t seq,
+			    uint64_t flight_id, uint32_t *out_seq)
+{
+	const uint32_t ring_frames = (uint32_t)(total_size / BIN_FRAME_SIZE);
+	struct aurora_bin_frame_header fh;
+
+	for (uint32_t n = 0; n < ring_frames; n++, seq++) {
+		int rc = read_header(off, &fh);
+
+		if (rc < 0) {
+			return rc;
+		}
+		if (rc > 0 || fh.flight_id != flight_id || fh.seq != seq) {
+			break;
+		}
+		if (fh.flags & AURORA_BIN_FRAME_FLAG_META) {
+			*out_seq = seq;
+			return 0;
+		}
+
+		off += (off_t)BIN_FRAME_SIZE;
+		if ((size_t)off >= total_size) {
+			off = 0;
+		}
+	}
+
+	return -ENOENT;
+}
+
 int data_logger_convert(const struct data_logger_formatter *out_fmt,
 			const char *out_path)
 {
@@ -258,27 +297,24 @@ int data_logger_convert(const struct data_logger_formatter *out_fmt,
 	 * errors via on-disk presence.
 	 */
 	const bool empty = (rc == -ENOENT);
-	bool meta_first = false;
+	bool meta_lead = false;
+	uint32_t meta_lead_seq = 0;
 
 	if (rc != 0 && !empty) {
 		goto out_close;
 	}
 
 	if (!empty) {
-		rc = read_frame(start_offset);
+		rc = find_window_meta(total_size, start_offset, expect_seq,
+				      flight_id, &meta_lead_seq);
+		if (rc == 0) {
+			meta_lead = true;
+			rc = emit_meta(&out_logger);
+		} else if (rc == -ENOENT) {
+			rc = 0;
+		}
 		if (rc != 0) {
 			goto out_close;
-		}
-
-		const struct aurora_bin_frame_header *fh0 =
-			(const struct aurora_bin_frame_header *)convert_frame;
-
-		meta_first = (fh0->flags & AURORA_BIN_FRAME_FLAG_META) != 0;
-		if (meta_first) {
-			rc = emit_meta(&out_logger);
-			if (rc != 0) {
-				goto out_close;
-			}
 		}
 	}
 
@@ -317,8 +353,14 @@ int data_logger_convert(const struct data_logger_formatter *out_fmt,
 		}
 
 		if (fh->flags & AURORA_BIN_FRAME_FLAG_META) {
-			/* The window's first one went out above the header. */
-			if (!(meta_first && frames_seen == 0)) {
+			/* The lead one went out above the header.  A copy is
+			 * either that lead or repeats an earlier frame.
+			 */
+			const bool skip =
+				(fh->flags & AURORA_BIN_FRAME_FLAG_META_COPY) ||
+				(meta_lead && fh->seq == meta_lead_seq);
+
+			if (!skip) {
 				rc = emit_meta(&out_logger);
 			}
 		} else {

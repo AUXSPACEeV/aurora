@@ -403,8 +403,17 @@ extern const struct data_logger_formatter data_logger_mock_formatter;
 /** Current binary format version (bumped from 1 → 2 for the frame layout). */
 #define AURORA_BIN_VERSION 2U
 
-/** @ref aurora_bin_frame_header::flags: payload is metadata text. */
+/** Frame flag (see @ref aurora_bin_frame_header::flags): payload is metadata text. */
 #define AURORA_BIN_FRAME_FLAG_META 0x0001U
+
+/**
+ * Frame flag (see @ref aurora_bin_frame_header::flags), set together with
+ * @ref AURORA_BIN_FRAME_FLAG_META.  Marks a repeat of the flight's metadata that
+ * the flash ring writes as the first post-boost frame, where it cannot be
+ * overwritten.  Readers show it only when the window holds no earlier
+ * metadata frame, i.e. when the original was overwritten.
+ */
+#define AURORA_BIN_FRAME_FLAG_META_COPY 0x0002U
 
 /**
  * Per-frame header (32 bytes).
