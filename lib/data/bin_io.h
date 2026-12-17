@@ -51,6 +51,89 @@ static inline size_t bin_meta_fill(uint8_t *frame, size_t frame_size,
 }
 
 /**
+ * Encode @p dp as the record at @p rec of a frame whose header says
+ * @p base_ts_ns.  Shared by the three bin backends; the inverse is
+ * bin_record_decode().
+ */
+static inline void bin_record_encode(struct aurora_bin_record *rec,
+				     const struct datapoint *dp,
+				     uint64_t base_ts_ns)
+{
+	/* A datapoint captured before the frame was opened gets the frame
+	 * start: the delta is unsigned.  SM audit records keep their exact
+	 * time in the payload (see aurora_bin_sm_audit).
+	 */
+	uint64_t delta_ns = dp->timestamp_ns >= base_ts_ns
+		? dp->timestamp_ns - base_ts_ns : 0;
+
+	rec->type          = (uint8_t)dp->type;
+	rec->channel_count = dp->channel_count;
+	rec->flags         = 0;
+	rec->sm_state      = DL_SM_STATE_NONE;
+	rec->ts_delta_us   = (uint32_t)(delta_ns / 1000U);
+
+	if (dp->flags & DP_FLAG_SM_STATE) {
+		rec->flags   |= AURORA_BIN_REC_FLAG_SM_STATE;
+		rec->sm_state = dp->sm_state;
+	}
+
+	if (dp->type == AURORA_DATA_SM_AUDIT) {
+		rec->channel_count = 0;
+		memset(&rec->sm_audit, 0, sizeof(rec->sm_audit));
+		rec->sm_audit.kind  = dp->sm_audit.kind;
+		rec->sm_audit.from  = dp->sm_audit.from;
+		rec->sm_audit.to    = dp->sm_audit.to;
+		rec->sm_audit.event = dp->sm_audit.event;
+		rec->sm_audit.seq   = dp->sm_audit.seq;
+		rec->sm_audit.ts_ns = dp->timestamp_ns;
+		return;
+	}
+
+	for (int i = 0; i < DP_MAX_CHANNELS; i++) {
+		if (i < dp->channel_count) {
+			rec->channels[i].val1 = dp->channels[i].val1;
+			rec->channels[i].val2 = dp->channels[i].val2;
+		} else {
+			rec->channels[i].val1 = 0;
+			rec->channels[i].val2 = 0;
+		}
+	}
+}
+
+/** Decode a record written by bin_record_encode() back into @p dp. */
+static inline void bin_record_decode(const struct aurora_bin_record *rec,
+				     uint64_t base_ts_ns,
+				     struct datapoint *dp)
+{
+	memset(dp, 0, sizeof(*dp));
+	dp->timestamp_ns  = base_ts_ns + (uint64_t)rec->ts_delta_us * 1000ULL;
+	dp->type          = (enum aurora_data)rec->type;
+	dp->channel_count = rec->channel_count;
+	dp->sm_state      = DL_SM_STATE_NONE;
+
+	if (rec->flags & AURORA_BIN_REC_FLAG_SM_STATE) {
+		dp->flags   |= DP_FLAG_SM_STATE;
+		dp->sm_state = rec->sm_state;
+	}
+
+	if (dp->type == AURORA_DATA_SM_AUDIT) {
+		dp->timestamp_ns       = rec->sm_audit.ts_ns;
+		dp->channel_count      = 0;
+		dp->sm_audit.kind      = rec->sm_audit.kind;
+		dp->sm_audit.from      = rec->sm_audit.from;
+		dp->sm_audit.to        = rec->sm_audit.to;
+		dp->sm_audit.event     = rec->sm_audit.event;
+		dp->sm_audit.seq       = rec->sm_audit.seq;
+		return;
+	}
+
+	for (int i = 0; i < DP_MAX_CHANNELS; i++) {
+		dp->channels[i].val1 = rec->channels[i].val1;
+		dp->channels[i].val2 = rec->channels[i].val2;
+	}
+}
+
+/**
  * Open the underlying medium for converter reads.  Idempotent with
  * respect to the writer; conversion is only invoked after the live
  * logger has been closed, so there is no concurrent access.

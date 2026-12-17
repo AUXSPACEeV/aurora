@@ -232,7 +232,7 @@ int sm_retain_restore(enum sm_state *out)
 	if (!sm_backend_state_on_pad(state)) {
 		LOG_WRN("watchdog reset in %s, not on the pad; staying in IDLE",
 			sm_state_str(state));
-		sm_event("recovery refused: not on the pad");
+		sm_event(SM_EV_WDT_REFUSED_OFF_PAD);
 		sm_retain_invalidate();
 		return -EPERM;
 	}

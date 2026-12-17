@@ -9,6 +9,7 @@
 #include <stdbool.h>
 
 #include <aurora/lib/state/state.h>
+#include <aurora/lib/state/audit.h>
 
 /**
  * @file state_internal.h
@@ -45,9 +46,9 @@ void sm_transition(enum sm_state new_state);
 /**
  * @brief Record a notable event against the current state in the audit log.
  *
- * @param msg Short event description (string literal or static storage).
+ * @param event The event, see @ref SM_EVENT_LIST.
  */
-void sm_event(const char *msg);
+void sm_event(enum sm_event_id event);
 
 /**
  * @brief Enter @c SM_ERROR for @p reason and run the error callback.

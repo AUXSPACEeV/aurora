@@ -207,7 +207,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 		if (in->armed && arm_elevation_reached(in)) {
 			if (in->log_busy) {
 				if (!log_busy_announced) {
-					sm_event("arm deferred: flight log busy");
+					sm_event(SM_EV_ARM_DEFERRED_BUSY);
 					log_busy_announced = true;
 				}
 			} else if (!in->log_ready) {
@@ -218,7 +218,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 				 * operator gets an unmissable field indication
 				 * (LED/buzzer via the app error callback).
 				 */
-				sm_event("arm refused: flight log offline");
+				sm_event(SM_EV_ARM_REFUSED_OFFLINE);
 				sm_do_error_handling(SM_ERR_LOG_OFFLINE);
 			} else if (in->calibrated) {
 				/* Pyros only go live once calibration has
@@ -226,7 +226,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 				 * continuously while IDLE (see main.c); this
 				 * just waits for it.
 				 */
-				sm_event("attitude calibration complete, arming");
+				sm_event(SM_EV_ARM_CALIBRATED);
 				sm_transition(SM_ARMED);
 			}
 			/* else: arm conditions met, waiting on calibration. */
@@ -248,7 +248,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 		if (!in->log_ready) {
 			running_timers[TIMER_DT_AB] = 0;
 			k_timer_stop(&dt_ab);
-			sm_event("arm aborted: flight log offline");
+			sm_event(SM_EV_ARM_ABORTED_OFFLINE);
 			sm_do_error_handling(SM_ERR_LOG_OFFLINE);
 			break;
 		}
@@ -265,7 +265,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 			/* Go back to IDLE if orientation is bad */
 			running_timers[TIMER_DT_AB] = 0;
 			k_timer_stop(&dt_ab);
-			sm_event("orientation below threshold");
+			sm_event(SM_EV_ORIENTATION_LOST);
 			sm_transition(SM_IDLE);
 			break;
 		}
@@ -287,7 +287,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 #if defined(CONFIG_AURORA_STATE_MACHINE_ARM_TILT)
 				n_oi = 0;
 #endif /* CONFIG_AURORA_STATE_MACHINE_ARM_TILT */
-				sm_event("orientation, altitude and timing threshold reached");
+				sm_event(SM_EV_BOOST_TIMED);
 				/* Congrats! BOOST detected! */
 				sm_transition(SM_BOOST);
 				k_timer_stop(&dt_ab);
@@ -301,7 +301,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 		if (!arm_to_boost_conditions_met(in))
 			break;
 
-		sm_event("orientation and altitude threshold reached");
+		sm_event(SM_EV_BOOST_CONDITIONS);
 		/* Conditions are met, so start the timer. */
 		k_timer_start(&dt_ab, K_MSEC(th.DT_AB), K_NO_WAIT);
 		running_timers[TIMER_DT_AB] = 1;
@@ -344,7 +344,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 		} else if (TIMER_EXPIRED(&to_a)) {
 			/* Timeout expired, abort to ERROR */
 			k_timer_stop(&to_a);
-			sm_event("apogee timeout expired");
+			sm_event(SM_EV_APOGEE_TIMEOUT);
 			sm_do_error_handling(SM_ERR_APOGEE_TIMEOUT);
 		}
 		break;
@@ -400,7 +400,7 @@ _check_timeout:
 			k_timer_stop(&dt_l);
 			running_timers[TIMER_DT_L] = 0;
 			k_timer_stop(&to_r);
-			sm_event("redundant timeout expired");
+			sm_event(SM_EV_REDUNDANT_TIMEOUT);
 			sm_do_error_handling(SM_ERR_REDUNDANT_TIMEOUT);
 		}
 		break;

@@ -380,18 +380,18 @@ static int cmd_audit(const struct shell *sh, size_t argc, char **argv)
 			break;
 		}
 
+		const unsigned long long ms = e.timestamp_ns / 1000000ULL;
+
 		if (e.type == SM_AUDIT_TRANSITION) {
-			shell_print(sh, "%-12llu %-12s %-12s %s",
-				    (unsigned long long)e.timestamp_ns,
+			shell_print(sh, "%-12llu %-12s %-12s %s", ms,
 				    "transition",
 				    sm_state_str(e.from),
 				    sm_state_str(e.to));
 		} else {
-			shell_print(sh, "%-12llu %-12s %-12s %s",
-				    (unsigned long long)e.timestamp_ns,
+			shell_print(sh, "%-12llu %-12s %-12s %s", ms,
 				    "event",
 				    sm_state_str(e.from),
-				    e.event ? e.event : "");
+				    sm_event_str(e.event));
 		}
 	}
 

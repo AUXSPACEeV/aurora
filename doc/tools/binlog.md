@@ -46,6 +46,11 @@ one interface.
   timestamp base from the restarted uptime clock.
 - **Unwritten and unsupported frames** are skipped and counted rather
   than aborting the read.
+- **The state machine audit.** Transitions and events recorded in the
+  log are decoded with their names, which are read from the firmware
+  headers (`enum sm_state` and `SM_EVENT_LIST`). Every sample also gets
+  the state it was captured in. Entries the firmware dropped are reported
+  as a warning. Logs from older firmware have neither.
 
 ## Usage
 
@@ -56,7 +61,9 @@ python3 tools/binlog.py PATH [--frame-size BYTES] [--csv OUT]
 - `PATH` — a `.bin` flight log to inspect, or a directory to list.
 - `--frame-size BYTES` — override the frame-size probe.
 - `--csv OUT` — write the decoded records to a CSV file laid out like
-  the on-target converter's output.
+  the on-target converter's output: one row per record, with the
+  `state` column (`FROM=>TO` on a transition row) and the `event`
+  column.
 
 Inspecting a log prints the frame and record counts, then one block per
 segment:
@@ -73,13 +80,24 @@ DATA/flight_0.bin
     accel          20000 samples
     baro           20000 samples
     ...
+    state machine :
+             1.284 s  [IDLE] state machine initialized
+           266.165 s  [IDLE] RBF removed
+           266.173 s  IDLE -> ARMED
+           429.750 s  ARMED -> BOOST
+    ...
 ```
 
 ## Reuse from other scripts
 
 - `read_binary_log(path, frame_size=None)` — full decode, returning a
   `BinLog` with a `Segment` per run. Each segment carries its own
-  `streams` dict plus frame/record counts and `flight_id`.
+  `streams` dict plus frame/record counts and `flight_id`, `states`
+  (the state of each sample, aligned with `streams`) and `audit` (the
+  transitions and events as `(t_ns, kind, from, to_or_event)`, the
+  format of `plot_flight_data.parse_state_audit`).
+- `read_csv_audit(path)` — the same audit tuples from the `state` and
+  `event` columns of a converter CSV.
 - `load_streams(path)` — one `streams` dict for any supported log type
   (`.bin`, `.csv`, `.influx`), concatenating segments if there are
   several.

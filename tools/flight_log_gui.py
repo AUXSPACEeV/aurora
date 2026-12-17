@@ -21,13 +21,15 @@ Two ways in:
   them).  Every flight log is listed; selecting one decodes it and lists
   the flights it contains.
 
-Binary logs carry no state-machine audit trail, so the flight window is
-recovered from the measurements themselves (the same heuristics the CLI
-falls back to).  The card's audits — ``STATE/AUDIT.<n>``, one per boot,
-or a single ``state_audit`` next to the logs — are listed in the sidebar
-and one can be applied instead: **Automatic** picks the audit whose
-transitions land inside the log's timeline, **None** always recovers
-from the measurements, and any audit can be forced by hand.
+Current firmware writes the state-machine audit trail into the flight
+log itself, and **Automatic** uses it: the flight window comes from the
+log's own ``ARMED → BOOST``.  Logs from older firmware carry none; for
+those the card's separate audits — ``STATE/AUDIT.<n>``, one per boot, or
+a single ``state_audit`` next to the logs — are listed in the sidebar,
+and **Automatic** picks the one whose transitions land inside the log's
+timeline.  **None** always recovers the window from the measurements
+(the same heuristics the CLI falls back to), and any audit file can be
+forced by hand.
 
 Usage::
 
@@ -160,14 +162,20 @@ class DecodedLog:
     def __init__(self, path, kind, segments, warnings):
         self.path = path
         self.kind = kind
-        #: ``[(label_prefix, streams, detail), ...]``, one per segment.
+        #: ``[(label_prefix, streams, detail, audit), ...]``, one per
+        #: segment; ``audit`` is the trail embedded in the log, if any.
         self.segments = segments
         self.warnings = warnings
+
+    @property
+    def embedded_audit(self):
+        """Whether the log carries its own state-machine audit trail."""
+        return any(audit for _p, _s, _d, audit in self.segments)
 
     def spans(self):
         """``[(first_ns, last_ns), ...]`` covered by each segment."""
         out = []
-        for _prefix, streams, _detail in self.segments:
+        for _prefix, streams, _detail, _audit in self.segments:
             times = [t for t, _v in streams.values() if t.size]
             if times:
                 out.append((int(min(t[0] for t in times)),
@@ -178,12 +186,22 @@ class DecodedLog:
 class LoadedLog:
     """A decoded log file and the flights found in it."""
 
-    def __init__(self, path, kind, flights, warnings, audit_path):
+    def __init__(self, path, kind, flights, warnings, audit_path,
+                 embedded=False):
         self.path = path
         self.kind = kind
         self.flights = flights
         self.warnings = warnings
         self.audit_path = audit_path
+        #: The flights were cut by the audit trail inside the log.
+        self.embedded = embedded
+
+    @property
+    def audit_name(self):
+        """Which audit cut the flights, for the picker and status bar."""
+        if self.embedded:
+            return "embedded in log"
+        return os.path.basename(self.audit_path) if self.audit_path else None
 
 
 class AuditInfo:
@@ -255,7 +273,7 @@ def _window_note(log, flight):
     never launched — so the audit in use and the source of the window
     are two separate facts.
     """
-    audit = os.path.basename(log.audit_path) if log.audit_path else None
+    audit = log.audit_name
     if not flight.recovered:
         return f"audit: {audit}"
     if flight.boost_source:
@@ -325,13 +343,14 @@ def _flight_stats(streams):
     return rows
 
 
-def _segment_flights(streams, events, label_prefix, base_detail):
+def _segment_flights(streams, events, label_prefix, base_detail,
+                     source="state_audit"):
     """Split ``streams`` into plottable flights.
 
-    Prefers ``ARMED → BOOST`` transitions from a ``state_audit`` file and
-    falls back to the measurement heuristics in :mod:`plot_flight_data`,
-    exactly as the CLI does for logs whose audit trail is missing — which
-    is every binary log, since the format records sensor data only.
+    Prefers ``ARMED → BOOST`` transitions from the audit (``source`` says
+    which one, for the summary) and falls back to the measurement
+    heuristics in :mod:`plot_flight_data`, exactly as the CLI does for
+    logs whose audit trail is missing.
     """
     events = list(events)
     windows = pfd.segment_flights(events)
@@ -367,7 +386,7 @@ def _segment_flights(streams, events, label_prefix, base_detail):
         elif recovered:
             detail.append(("Boost", "not found — whole log shown"))
         else:
-            detail.append(("Boost", "from state_audit"))
+            detail.append(("Boost", f"from {source}"))
         if end_ns is not None:
             detail.append(("Flight time",
                            f"{(end_ns - boost_ns) / 1e9:.1f} s"))
@@ -408,7 +427,9 @@ def decode_log(path, frame_size=None):
             ]
             if seg.split_reason:
                 detail.append(("Segment start", seg.split_reason))
-            segments.append((prefix, seg.streams, detail))
+            if seg.audit_lost:
+                detail.append(("Audit", f"{seg.audit_lost} entries lost"))
+            segments.append((prefix, seg.streams, detail, seg.audit))
     else:
         streams = binlog.load_streams(path)
         total = sum(int(t.size) for t, _v in streams.values())
@@ -416,14 +437,18 @@ def decode_log(path, frame_size=None):
             raise binlog.BinLogError(f"{name}: no telemetry samples found")
         detail = [("Format", ext.lstrip(".") or "unknown"),
                   ("Samples", f"{total}")]
-        segments.append(("flight", streams, detail))
+        audit = binlog.read_csv_audit(path) if ext == ".csv" else []
+        segments.append(("flight", streams, detail, audit))
 
     return DecodedLog(path=path, kind=ext.lstrip("."), segments=segments,
                       warnings=warnings)
 
 
-def build_flights(decoded, audit_path=None):
+def build_flights(decoded, audit_path=None, embedded=False):
     """Cut ``decoded`` into flights, using ``audit_path`` if one is given.
+
+    With ``embedded``, a segment that carries its own audit trail is cut
+    by that instead; the others fall back to ``audit_path``.
 
     Cheap enough to redo whenever the audit changes, but not free — the
     measurement fallback walks the streams in Python — so callers keep
@@ -439,26 +464,36 @@ def build_flights(decoded, audit_path=None):
             audit_path = None
 
     flights = []
-    for prefix, streams, detail in decoded.segments:
-        flights.extend(_segment_flights(streams, events, prefix, detail))
+    used_embedded = False
+    for prefix, streams, detail, own in decoded.segments:
+        if embedded and own:
+            used_embedded = True
+            flights.extend(_segment_flights(streams, own, prefix, detail,
+                                            source="audit in log"))
+        else:
+            flights.extend(_segment_flights(streams, events, prefix, detail))
 
     if not flights:
         raise binlog.BinLogError(
             f"{os.path.basename(decoded.path)}: nothing plottable in this log")
 
     return LoadedLog(path=decoded.path, kind=decoded.kind, flights=flights,
-                     warnings=warnings, audit_path=audit_path)
+                     warnings=warnings, audit_path=audit_path,
+                     embedded=used_embedded)
 
 
 def load_log(path, frame_size=None, audit_path=AUTO_AUDIT):
     """Decode a log file into a :class:`LoadedLog`. Safe to call off-thread.
 
-    ``audit_path`` defaults to whatever :func:`binlog.find_state_audit`
-    turns up next to the log; pass ``None`` to plot without an audit, or
-    a path to force one.
+    ``audit_path`` defaults to the audit trail inside the log, or for a
+    log without one, whatever :func:`binlog.find_state_audit` turns up
+    next to it; pass ``None`` to plot without an audit, or a path to
+    force one.
     """
     decoded = decode_log(path, frame_size=frame_size)
     if audit_path is AUTO_AUDIT:
+        if decoded.embedded_audit:
+            return build_flights(decoded, None, embedded=True)
         audit_path = binlog.find_state_audit(path)
     return build_flights(decoded, audit_path)
 
@@ -1153,9 +1188,9 @@ class FlightLogViewer(tk.Tk):
             return AUTO_AUDIT
         return self._audit_choices[selection[0]]
 
-    def _note_auto_audit(self, audit_path):
+    def _note_auto_audit(self, log):
         """Say in the Automatic row which audit it settled on."""
-        name = os.path.basename(audit_path) if audit_path else "no audit"
+        name = log.audit_name or "no audit"
         self.audit_list.delete(0)
         self.audit_list.insert(0, f" Automatic — {name}")
         self._select_audit(AUTO_AUDIT)
@@ -1201,7 +1236,7 @@ class FlightLogViewer(tk.Tk):
         cached = self._logs.get((path, choice))
         if cached is not None:
             if choice == AUTO_AUDIT:
-                self._note_auto_audit(cached.audit_path)
+                self._note_auto_audit(cached)
             self._populate_flights(cached, select=index)
             return
 
@@ -1218,12 +1253,17 @@ class FlightLogViewer(tk.Tk):
             decoded = self._decoded.get(path)
             if decoded is None:
                 decoded = decode_log(path, self.frame_size)
+            embedded = False
             if choice == AUTO_AUDIT:
-                audit_path = pick_audit(self._audits, decoded)
+                # A log with its own trail needs no guessing; one from
+                # older firmware is matched against the card's audits.
+                embedded = decoded.embedded_audit
+                audit_path = (None if embedded
+                              else pick_audit(self._audits, decoded))
             else:
                 audit_path = choice
-            self._results.put(("ok", request,
-                               (decoded, build_flights(decoded, audit_path))))
+            log = build_flights(decoded, audit_path, embedded=embedded)
+            self._results.put(("ok", request, (decoded, log)))
         except Exception as exc:                     # noqa: BLE001
             self._results.put(("error", request,
                                (exc, traceback.format_exc())))
@@ -1239,7 +1279,7 @@ class FlightLogViewer(tk.Tk):
                     self._decoded[path] = decoded
                     self._logs[(path, choice)] = log
                     if choice == AUTO_AUDIT:
-                        self._note_auto_audit(log.audit_path)
+                        self._note_auto_audit(log)
                     self._populate_flights(log, select=index)
                 else:
                     exc, tb = payload

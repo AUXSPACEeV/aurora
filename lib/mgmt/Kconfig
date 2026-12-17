@@ -69,9 +69,11 @@ config AURORA_MGMT_FILES_DATA_DIR
 
 config AURORA_MGMT_FILES_AUDIT_DIR
 	string "State machine audit directory"
-	default AURORA_STATE_MACHINE_AUDIT_BASE_PATH if AURORA_STATE_MACHINE_AUDIT
+	default ""
 	help
-	  Directory of the state machine audit files.  Empty: not exposed.
+	  Directory of state machine audit files, as firmware before the
+	  audit moved into the flight log wrote them (e.g. "/MMC:/STATE").
+	  Current firmware writes none.  Empty: not exposed.
 
 config AURORA_MGMT_FILES_LOG_DIR
 	string "Text log directory"

@@ -54,21 +54,6 @@ LOG_MODULE_DECLARE(data_logger, CONFIG_DATA_LOGGER_LOG_LEVEL);
 static uint8_t convert_frame[CONFIG_DATA_LOGGER_BIN_FRAME_SIZE]
 	__aligned(CONFIG_DATA_LOGGER_BIN_BUF_ALIGN);
 
-static void record_to_datapoint(const struct aurora_bin_record *rec,
-				uint64_t base_ts_ns,
-				struct datapoint *dp)
-{
-	dp->timestamp_ns  = base_ts_ns +
-			    (uint64_t)rec->ts_delta_us * 1000ULL;
-	dp->type          = (enum aurora_data)rec->type;
-	dp->channel_count = rec->channel_count;
-
-	for (int i = 0; i < DP_MAX_CHANNELS; i++) {
-		dp->channels[i].val1 = rec->channels[i].val1;
-		dp->channels[i].val2 = rec->channels[i].val2;
-	}
-}
-
 /* Read a full frame at @p off into the static convert_frame buffer.
  * Backends that prefer header-only reads may still treat this as a
  * full-frame read; the cost is one extra page per slot during the scan
@@ -155,7 +140,7 @@ static int emit_records(struct data_logger *out_logger,
 
 		struct datapoint dp;
 
-		record_to_datapoint(rec, fh->base_ts_ns, &dp);
+		bin_record_decode(rec, fh->base_ts_ns, &dp);
 
 		int rc = out_logger->fmt->write_datapoint(out_logger, &dp);
 

@@ -1,13 +1,12 @@
 /**
  * @file state_audit.c
- * @brief Ring-buffer audit log for state machine transitions and events.
+ * @brief Audit log of state machine transitions and events.
  *
  * Producers (the state machine) call sm_audit_transition / sm_audit_event
- * from the SM hot path. Each call updates the in-RAM ring synchronously
- * (so the shell sees fresh entries immediately) and then hands a copy to
- * an internal k_msgq with K_NO_WAIT. A dedicated writer thread drains
- * the queue and performs all filesystem I/O. Keeping FS calls off the SM
- * thread avoids ever blocking a flight-critical task on SD-card latency.
+ * from the SM hot path.  Each call updates the in-RAM ring (for the shell)
+ * and hands the entry to the data logger, which stores it in the flight
+ * log next to the measurements (see data_logger_sm_audit()).  Neither
+ * blocks, so no flight-critical task ever waits on storage here.
  *
  * Copyright (c) 2025-2026 Auxspace e.V.
  *
@@ -15,26 +14,18 @@
  */
 
 #include <errno.h>
-#include <stdio.h>
-#include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/fs/fs.h>
 
 #include <aurora/lib/state/audit.h>
 
+#if defined(CONFIG_DATA_LOGGER)
+#include <aurora/lib/data_logger.h>
+#endif /* CONFIG_DATA_LOGGER */
+
 LOG_MODULE_REGISTER(state_audit, CONFIG_STATE_MACHINE_LOG_LEVEL);
 
-#define AUDIT_SIZE       CONFIG_AURORA_STATE_MACHINE_AUDIT_LOG_SIZE
-#define AUDIT_MSGQ_DEPTH AUDIT_SIZE
-/* 4096 not 2048: the writer chains fs_write through FATFS + deferred
- * logging, and 2048 overflowed once BT_HCI_HOST pulled in extra log
- * filter overhead (observed as ZEPHYR FATAL ERROR 2 on ESP32-S3).
- */
-#define AUDIT_WRITER_STACK 4096
-#define AUDIT_WRITER_PRIO  10
-#define MAX_F_RETRIES 3
-#define AUDOT_SEPARATOR_STR "---------------------------------------------------\n"
+#define AUDIT_SIZE CONFIG_AURORA_STATE_MACHINE_AUDIT_LOG_SIZE
 
 /* Ring buffer state (queryable from the shell). All access is serialised
  * by ring_mutex — producers (sm_audit_transition / sm_audit_event) and
@@ -47,138 +38,6 @@ static uint32_t head;
 static uint32_t count;
 static K_MUTEX_DEFINE(ring_mutex);
 
-/* File state — only touched by the writer thread, no locking needed. */
-static struct fs_file_t audit_file;
-static int audit_file_exists;
-static int audit_file_retry_cnt;
-
-K_MSGQ_DEFINE(audit_msgq, sizeof(struct sm_audit_entry),
-	      AUDIT_MSGQ_DEPTH, 4);
-
-static int sm_audit_file_write_header(void)
-{
-	char header[53];
-	ssize_t wr;
-
-	snprintf(header, sizeof(header),
-		 "%-12.12s %-12.12s %-12.12s %-12.12s\n",
-		 "Time (ms)", "Type", "From", "To / Event");
-
-	wr = fs_write(&audit_file, header, strlen(header));
-	wr += fs_write(&audit_file,
-		       AUDOT_SEPARATOR_STR,
-		       strlen(AUDOT_SEPARATOR_STR));
-	if (wr < 0) {
-		LOG_ERR("Could not write header to state machine audit file.");
-		return (int)wr;
-	}
-	LOG_DBG("State machine audit file header done.");
-
-	return 0;
-}
-
-static int sm_audit_file_create(void)
-{
-	struct fs_dirent entry;
-	char dir[64];
-	char full_path[64];
-	char *sep;
-	int rc;
-
-	/* Build "<base_path>/audit.<i>" */
-	for (int i = 0; i <= CONFIG_AURORA_STATE_MACHINE_AUDIT_MAX_FILES; i++) {
-		rc = snprintf(full_path, sizeof(full_path), "%s/AUDIT.%d",
-			      CONFIG_AURORA_STATE_MACHINE_AUDIT_BASE_PATH, i);
-
-		if (rc < 0 || rc >= (int)sizeof(full_path))
-			return -ENAMETOOLONG;
-
-		if (fs_stat(full_path, &entry) == -ENOENT)
-			break;
-
-		/* All files already exist */
-		if (i == CONFIG_AURORA_STATE_MACHINE_AUDIT_MAX_FILES) {
-			rc = snprintf(full_path, sizeof(full_path), "%s/AUDIT.0",
-					CONFIG_AURORA_STATE_MACHINE_AUDIT_BASE_PATH);
-
-			if (rc < 0 || rc >= (int)sizeof(full_path))
-				return -ENAMETOOLONG;
-
-			LOG_WRN("Could not get new file for audit data. Falling back to %s", full_path);
-		}
-	}
-
-	/* Ensure parent directory exists (fs_open creates files, not dirs).
-	 * Probe with fs_stat() first: the directory usually survives from a
-	 * previous boot, and calling fs_mkdir() anyway makes the fs subsystem
-	 * log a scary (but harmless) -EEXIST error on every boot.
-	 */
-	strncpy(dir, full_path, sizeof(dir) - 1);
-	dir[sizeof(dir) - 1] = '\0';
-	sep = strrchr(dir, '/');
-	if (sep != NULL && sep != dir) {
-		*sep = '\0';
-		if (fs_stat(dir, &entry) != 0) {
-			rc = fs_mkdir(dir);
-			if (rc != 0 && rc != -EEXIST) {
-				LOG_WRN("failed to create audit dir %s (%d)",
-					dir, rc);
-			}
-		}
-	}
-
-	fs_file_t_init(&audit_file);
-	rc = fs_open(&audit_file, full_path,
-		     FS_O_CREATE | FS_O_WRITE | FS_O_APPEND);
-	if (rc != 0) {
-		LOG_ERR("failed to open %s (%d)", full_path, rc);
-		return rc;
-	}
-
-	audit_file_exists = 1;
-	LOG_INF("State machine audit file created: %s", full_path);
-
-	return 0;
-}
-
-static int write_entry(const struct sm_audit_entry *e)
-{
-	char buf[128];
-	ssize_t wr;
-
-	if (e == NULL)
-		return -EINVAL;
-
-	if (!audit_file_exists)
-		return -ENOENT;
-
-	if (e->type == SM_AUDIT_TRANSITION) {
-		snprintf(buf, sizeof(buf), "%-12llu %-12s %-12s %s",
-			(unsigned long long)e->timestamp_ns,
-			"transition",
-			sm_state_str(e->from),
-			sm_state_str(e->to));
-	} else {
-		snprintf(buf, sizeof(buf), "%-12llu %-12s %-12s %s",
-			(unsigned long long)e->timestamp_ns,
-			"event",
-			sm_state_str(e->from),
-			e->event ? e->event : "");
-	}
-
-	wr = fs_write(&audit_file, buf, strlen(buf));
-	if (wr < 0)
-		return (int)wr;
-
-	wr = fs_write(&audit_file, "\n", 1);
-	if (wr < 0)
-		return (int)wr;
-
-	LOG_INF("%s", buf);
-
-	return fs_sync(&audit_file);
-}
-
 static void ring_push(const struct sm_audit_entry *e)
 {
 	k_mutex_lock(&ring_mutex, K_FOREVER);
@@ -190,56 +49,33 @@ static void ring_push(const struct sm_audit_entry *e)
 	k_mutex_unlock(&ring_mutex);
 }
 
-static void audit_writer_task(void *p1, void *p2, void *p3)
+static void log_entry(const struct sm_audit_entry *e)
 {
-	ARG_UNUSED(p1);
-	ARG_UNUSED(p2);
-	ARG_UNUSED(p3);
-
-	struct sm_audit_entry e;
-	int rc;
-
-	while (1) {
-		if (k_msgq_get(&audit_msgq, &e, K_FOREVER) != 0) {
-			continue;
-		}
-
-		if (!audit_file_exists &&
-		    audit_file_retry_cnt++ < MAX_F_RETRIES) {
-			rc = sm_audit_file_create();
-			if (rc) {
-				LOG_ERR("Could not create audit file (%d)", rc);
-			} else {
-				rc = sm_audit_file_write_header();
-				if (rc) {
-					LOG_ERR("Could not create header (%d)", rc);
-				}
-			}
-		}
-
-		rc = write_entry(&e);
-		if (rc && rc != -ENOENT) {
-			LOG_ERR("Failed to write to audit file (%d)", rc);
-		}
+	if (e->type == SM_AUDIT_TRANSITION) {
+		LOG_INF("transition %s -> %s", sm_state_str(e->from),
+			sm_state_str(e->to));
+	} else {
+		LOG_INF("event in %s: %s", sm_state_str(e->from),
+			sm_event_str(e->event));
 	}
 }
 
-K_THREAD_DEFINE(audit_writer_th, AUDIT_WRITER_STACK,
-		audit_writer_task, NULL, NULL, NULL,
-		AUDIT_WRITER_PRIO, 0, 0);
-
 static void publish(const struct sm_audit_entry *e)
 {
-	/* Update the in-RAM ring synchronously so the shell sees the entry
-	 * immediately, then hand a copy to the writer thread for FS I/O.
-	 * Drop on queue overflow rather than block the SM hot path; the
-	 * ring still reflects the entry for live diagnostics.
-	 */
 	ring_push(e);
+	log_entry(e);
 
-	if (k_msgq_put(&audit_msgq, e, K_NO_WAIT) != 0) {
-		LOG_WRN("audit queue full, entry not persisted");
-	}
+#if defined(CONFIG_DATA_LOGGER)
+	const struct dl_sm_audit dl = {
+		.kind = (e->type == SM_AUDIT_TRANSITION)
+			? DL_SM_AUDIT_TRANSITION : DL_SM_AUDIT_EVENT,
+		.from = (uint8_t)e->from,
+		.to = (uint8_t)e->to,
+		.event = (e->type == SM_AUDIT_EVENT) ? (uint16_t)e->event : 0,
+	};
+
+	data_logger_sm_audit(e->timestamp_ns, &dl);
+#endif /* CONFIG_DATA_LOGGER */
 }
 
 void sm_audit_transition(enum sm_state from, enum sm_state to)
@@ -249,13 +85,13 @@ void sm_audit_transition(enum sm_state from, enum sm_state to)
 		.type = SM_AUDIT_TRANSITION,
 		.from = from,
 		.to = to,
-		.event = NULL,
+		.event = SM_EV_COUNT,
 	};
 
 	publish(&e);
 }
 
-void sm_audit_event(enum sm_state state, const char *event)
+void sm_audit_event(enum sm_state state, enum sm_event_id event)
 {
 	struct sm_audit_entry e = {
 		.timestamp_ns = k_ticks_to_ns_floor64(k_uptime_ticks()),

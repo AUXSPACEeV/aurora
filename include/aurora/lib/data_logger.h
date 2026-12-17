@@ -48,20 +48,60 @@ enum aurora_data {
 	AURORA_DATA_SM_POSE,       /**< SM Pose: [0] velocity, [1] altitude       */
 	AURORA_DATA_ORIENTATION,   /**< Orientation: [0] yaw, [1] pitch, [2] roll */
 	AURORA_DATA_VBAT,          /**< Battery: [0] voltage                      */
+	AURORA_DATA_SM_AUDIT,      /**< SM transition/event, see dl_sm_audit       */
 	AURORA_DATA_COUNT,         /**< Sentinel — do not use as a type           */
+};
+
+/** @ref datapoint::sm_state holds no state. */
+#define DL_SM_STATE_NONE 0xFFU
+
+/** @ref datapoint::flags: @c sm_state is valid. */
+#define DP_FLAG_SM_STATE 0x01U
+
+/** Kind of a state machine audit entry (@ref dl_sm_audit::kind). */
+enum dl_sm_audit_kind {
+	DL_SM_AUDIT_TRANSITION = 0, /**< @c from changed to @c to             */
+	DL_SM_AUDIT_EVENT = 1,      /**< @c event happened in state @c to     */
+};
+
+/**
+ * @brief State machine audit entry, as the data logger stores it.
+ *
+ * States and events are the state machine's own enum values; the logger
+ * only stores them.  Text output asks @ref data_logger_sm_state_name and
+ * @ref data_logger_sm_event_name for their names.
+ */
+struct dl_sm_audit {
+	uint8_t kind;   /**< @ref dl_sm_audit_kind                                */
+	uint8_t from;   /**< State before (transition) or current state (event)   */
+	uint8_t to;     /**< State after; equals @c from for an event             */
+	uint8_t reserved;
+	uint16_t event; /**< Event id, for @ref DL_SM_AUDIT_EVENT                 */
+	uint16_t reserved2;
+	uint32_t seq;   /**< Counts every entry since boot; a gap means lost ones */
 };
 
 /**
  * @brief Flat telemetry data point.
  *
  * Carries a timestamp, sensor-group type, the number of valid channels, and
- * up to @ref DP_MAX_CHANNELS raw Zephyr @c sensor_value readings.
+ * up to @ref DP_MAX_CHANNELS raw Zephyr @c sensor_value readings, or, for
+ * @ref AURORA_DATA_SM_AUDIT, a state machine audit entry.
+ *
+ * @ref log_enqueue stamps every datapoint with the state machine state it
+ * was captured in (@c sm_state, flagged by @ref DP_FLAG_SM_STATE), so each
+ * measurement carries its flight phase without a lookup.
  */
 struct datapoint {
 	uint64_t timestamp_ns;                         /**< ns since launch           */
 	enum aurora_data type;                         /**< Sensor group              */
 	uint8_t channel_count;                         /**< Valid entries in channels */
-	struct sensor_value channels[DP_MAX_CHANNELS]; /**< Channel readings          */
+	uint8_t flags;                                 /**< DP_FLAG_*                 */
+	uint8_t sm_state;                              /**< See DP_FLAG_SM_STATE      */
+	union {
+		struct sensor_value channels[DP_MAX_CHANNELS]; /**< Channel readings */
+		struct dl_sm_audit sm_audit;           /**< AURORA_DATA_SM_AUDIT only */
+	};
 };
 
 /** Forward declaration (needed by formatter callbacks). */
@@ -314,6 +354,55 @@ int data_logger_write_meta(struct data_logger *logger, const char *text);
 const char *data_logger_type_name(enum aurora_data type);
 
 /* -------------------------------------------------------------------------- */
+/*  State machine audit                                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * @brief Record a state machine audit entry in the flight log.
+ *
+ * Called by the state machine for every transition and event.  The entry
+ * also sets the state that @ref log_enqueue stamps on later datapoints.
+ *
+ * Entries wait in a small queue until a flight log is live: the log only
+ * opens at arming, so the first entries it gets are the ones from before
+ * that (boot, interlock, the arming transition itself).  When the queue is
+ * full the oldest entry is dropped; @ref dl_sm_audit::seq shows the gap.
+ *
+ * Never blocks.  Safe from any thread.
+ *
+ * @param timestamp_ns When it happened (uptime, ns).
+ * @param entry        The entry; @c seq is filled in here.
+ */
+void data_logger_sm_audit(uint64_t timestamp_ns, const struct dl_sm_audit *entry);
+
+/**
+ * @brief Name of a state machine state, for text output.
+ *
+ * Weak; the state machine library provides it.
+ *
+ * @return The name, or NULL if unknown.
+ */
+const char *data_logger_sm_state_name(uint8_t state);
+
+/**
+ * @brief Name of a state machine event, for text output.
+ *
+ * Weak; the state machine library provides it.
+ *
+ * @return The name, or NULL if unknown.
+ */
+const char *data_logger_sm_event_name(uint16_t event);
+
+/**
+ * @brief Write the name of @p state, or its number if it has none.
+ *
+ * For formatters.  Writes "" for @ref DL_SM_STATE_NONE.
+ *
+ * @return snprintf() result.
+ */
+int data_logger_sm_state_fmt(char *buf, size_t size, uint8_t state);
+
+/* -------------------------------------------------------------------------- */
 /*  Logger registry                                                           */
 /* -------------------------------------------------------------------------- */
 
@@ -394,6 +483,13 @@ extern const struct data_logger_formatter data_logger_mock_formatter;
  * opened (see @ref data_logger_write_meta).  It takes part in the @c seq
  * sequence like any other frame.
  *
+ * State machine transitions and events are records of type
+ * @ref AURORA_DATA_SM_AUDIT in the same stream (see
+ * @ref aurora_bin_sm_audit), and every record carries the state it was
+ * captured in (@ref AURORA_BIN_REC_FLAG_SM_STATE).  Both use space that
+ * version 2 left reserved and zeroed, so the version is unchanged: older
+ * logs simply have neither.
+ *
  * All multi-byte integers are native little-endian.
  */
 
@@ -433,22 +529,57 @@ struct aurora_bin_frame_header {
 	uint32_t reserved1;       /**< Zero (pad to 32 B / record alignment) */
 } __packed;
 
-/** Per-datapoint record (32 bytes). Channels are stored losslessly. */
+/** Record flag (see @ref aurora_bin_record::flags): @c sm_state is valid. */
+#define AURORA_BIN_REC_FLAG_SM_STATE 0x01U
+
+/**
+ * Payload of an @ref AURORA_DATA_SM_AUDIT record (24 bytes).
+ *
+ * Carries its own absolute timestamp: the entries that were waiting for the
+ * log to open predate the frame they land in, which @c ts_delta_us cannot
+ * express.  Readers take the time of these records from @c ts_ns.
+ */
+struct aurora_bin_sm_audit {
+	uint8_t  kind;            /**< @ref dl_sm_audit_kind */
+	uint8_t  from;            /**< @ref dl_sm_audit::from */
+	uint8_t  to;              /**< @ref dl_sm_audit::to */
+	uint8_t  reserved;        /**< Zero */
+	uint16_t event;           /**< @ref dl_sm_audit::event */
+	uint16_t reserved2;       /**< Zero */
+	uint32_t seq;             /**< @ref dl_sm_audit::seq */
+	uint32_t reserved3;       /**< Zero */
+	uint64_t ts_ns;           /**< Absolute uptime, ns */
+} __packed;
+
+/**
+ * Per-datapoint record (32 bytes). Channels are stored losslessly.
+ *
+ * @c flags and @c sm_state took the place of a zeroed reserved field, so a
+ * log written before them reads as "no state recorded".
+ */
 struct aurora_bin_record {
 	uint8_t  type;            /**< @ref aurora_data; 0xFF marks end-of-frame */
 	uint8_t  channel_count;   /**< Valid channels in @c channels */
-	uint16_t reserved;        /**< Zero */
+	uint8_t  flags;           /**< AURORA_BIN_REC_FLAG_*, else zero */
+	uint8_t  sm_state;        /**< State machine state, see flags */
 	uint32_t ts_delta_us;     /**< µs since this frame's base_ts_ns */
-	struct {
-		int32_t val1;     /**< sensor_value.val1 (integer part) */
-		int32_t val2;     /**< sensor_value.val2 (µ-fractional part) */
-	} channels[DP_MAX_CHANNELS];
+	union {
+		struct {
+			int32_t val1; /**< sensor_value.val1 (integer part) */
+			int32_t val2; /**< sensor_value.val2 (µ-fractional part) */
+		} channels[DP_MAX_CHANNELS];
+		/** @ref AURORA_DATA_SM_AUDIT records only. */
+		struct aurora_bin_sm_audit sm_audit;
+	};
 } __packed;
 
 BUILD_ASSERT(sizeof(struct aurora_bin_frame_header) == 32,
 	     "frame header size changed — bump AURORA_BIN_VERSION");
 BUILD_ASSERT(sizeof(struct aurora_bin_record) == 32,
 	     "record size changed — bump AURORA_BIN_VERSION");
+BUILD_ASSERT(sizeof(struct aurora_bin_sm_audit) ==
+	     DP_MAX_CHANNELS * 2 * sizeof(int32_t),
+	     "audit payload must fill exactly the channel area");
 
 /**
  * @brief Convert the live flight log on raw flash to a text formatter output.
@@ -522,6 +653,13 @@ void pick_convert_out_base(char *out, size_t out_sz);
 void converter_task(void *, void *, void *);
 #endif /* CONFIG_DATA_LOGGER_CONVERT */
 
+/**
+ * @brief Queue a datapoint for the logger thread.
+ *
+ * Stamps it with the current state machine state (see
+ * @ref data_logger_sm_audit) unless it already carries one.  Drops it if
+ * the queue is full rather than block the caller.
+ */
 void log_enqueue(const struct datapoint *dp);
 void logger_task(void *, void *, void *);
 #endif /* AURORA_LIB_DATA_LOGGER_H_ */

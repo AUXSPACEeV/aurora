@@ -19,7 +19,56 @@
  * Records timestamped entries for state transitions and notable events.
  * The log is a fixed-size ring buffer; oldest entries are silently
  * overwritten when the buffer is full.
+ *
+ * With the data logger built in, every entry also goes into the flight log
+ * (@ref data_logger_sm_audit), next to the measurements; that is where it
+ * is kept.  The ring is for the shell.
  */
+
+/**
+ * @brief Every event the state machine records, with its text.
+ *
+ * The id is what the flight log stores (see @ref dl_sm_audit), so this list
+ * is append-only: never reorder, renumber or reuse an entry, or older logs
+ * read back with the wrong text.  tools/binlog.py reads the texts from here.
+ */
+#define SM_EVENT_LIST(X)                                                       \
+	X(SM_EV_INITIALIZED,         "state machine initialized")             \
+	X(SM_EV_RESET,               "state machine reset")                   \
+	X(SM_EV_THRESHOLDS_CHANGED,  "thresholds changed")                    \
+	X(SM_EV_ERROR_MITIGATED,     "error mitigated, returning to IDLE")    \
+	X(SM_EV_RBF_REMOVED,         "RBF removed")                           \
+	X(SM_EV_RBF_INSTALLED,       "RBF installed")                         \
+	X(SM_EV_WDT_RECOVERED,       "recovered after watchdog reset")        \
+	X(SM_EV_WDT_REFUSED_SAFE,    "recovery refused: interlock safe")      \
+	X(SM_EV_WDT_REFUSED_OFF_PAD, "recovery refused: not on the pad")      \
+	X(SM_EV_ARM_DEFERRED_BUSY,   "arm deferred: flight log busy")         \
+	X(SM_EV_ARM_REFUSED_OFFLINE, "arm refused: flight log offline")       \
+	X(SM_EV_ARM_CALIBRATED,      "attitude calibration complete, arming") \
+	X(SM_EV_ARM_ABORTED_OFFLINE, "arm aborted: flight log offline")       \
+	X(SM_EV_ORIENTATION_LOST,    "orientation below threshold")           \
+	X(SM_EV_BOOST_TIMED,                                                   \
+	  "orientation, altitude and timing threshold reached")               \
+	X(SM_EV_BOOST_CONDITIONS,    "orientation and altitude threshold reached") \
+	X(SM_EV_APOGEE_TIMEOUT,      "apogee timeout expired")                \
+	X(SM_EV_REDUNDANT_TIMEOUT,   "redundant timeout expired")
+
+/** @cond INTERNAL_HIDDEN */
+#define SM_EVENT_ENUM(id, text) id,
+/** @endcond */
+
+/** @brief State machine event, see @ref SM_EVENT_LIST. */
+enum sm_event_id {
+	SM_EVENT_LIST(SM_EVENT_ENUM)
+	SM_EV_COUNT, /**< Number of events, not an event. */
+};
+
+/**
+ * @brief Text of an event.
+ *
+ * @return The text, or "unknown event" for an id out of range.
+ */
+const char *sm_event_str(enum sm_event_id event);
 
 /** @brief Type of audit log entry. */
 enum sm_audit_type {
@@ -33,7 +82,7 @@ struct sm_audit_entry {
 	enum sm_audit_type type;	/**< Entry type. */
 	enum sm_state from;		/**< Previous state (transitions only). */
 	enum sm_state to;		/**< New state (transitions only). */
-	const char *event;		/**< Short event description (events only). */
+	enum sm_event_id event;		/**< Event (events only). */
 };
 
 /**
@@ -48,10 +97,9 @@ void sm_audit_transition(enum sm_state from, enum sm_state to);
  * @brief Record a notable event in the audit log.
  *
  * @param state Current state when the event occurred.
- * @param event Short description of the event (must be a string literal
- *              or have static storage duration).
+ * @param event The event.
  */
-void sm_audit_event(enum sm_state state, const char *event);
+void sm_audit_event(enum sm_state state, enum sm_event_id event);
 
 /**
  * @brief Get the number of entries currently stored in the audit log.

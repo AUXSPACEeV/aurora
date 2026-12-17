@@ -28,7 +28,16 @@ TRIM_PAD_NS = 4 * 1_000_000_000
 
 
 def parse_csv(path):
+    """Return (accel, gyro, baro, boost_ns, landed_ns).
+
+    The last two come from the "state" column, where the converter writes
+    FROM=>TO on a transition row; None if the CSV has no such transition
+    (or no state column, as from firmware before the audit moved into the
+    flight log).
+    """
     accel, gyro, baro = [], [], []
+    boost_ns = None
+    landed_ns = None
     with open(path, newline="") as f:
         # "# key=value" lines carry the flight metadata, not samples.
         reader = csv.DictReader(line for line in f
@@ -38,6 +47,11 @@ def parse_csv(path):
                 ts = int(row["timestamp_ns"])
             except (KeyError, ValueError):
                 continue
+            hops = (row.get("state") or "").split("=>")[1:]
+            if "BOOST" in hops and boost_ns is None:
+                boost_ns = ts
+            if "LANDED" in hops:
+                landed_ns = ts
             ax = row.get("accel_x", "")
             if ax != "":
                 accel.append((ts, float(ax),
@@ -52,7 +66,7 @@ def parse_csv(path):
             if pres != "":
                 temp = row.get("baro_temp", "") or "0"
                 baro.append((ts, float(pres), float(temp)))
-    return accel, gyro, baro
+    return accel, gyro, baro, boost_ns, landed_ns
 
 
 def parse_state_audit(path):
@@ -111,18 +125,24 @@ def main():
     ap.add_argument("--state-audit",
                     help="state_audit file from the same flight; if given, "
                          "samples are trimmed to "
-                         "[BOOST - 4 s, LANDED + 4 s]")
+                         "[BOOST - 4 s, LANDED + 4 s].  Without it, the "
+                         "transitions in the CSV's state column are used "
+                         "if it has them")
     args = ap.parse_args()
 
-    accel, gyro, baro = parse_csv(args.input)
+    accel, gyro, baro, csv_boost, csv_landed = parse_csv(args.input)
     if not accel or not gyro or not baro:
         print("error: input CSV is missing accel/gyro/baro samples",
               file=sys.stderr)
         return 1
 
     trim_note = ""
+    boost_ns = landed_ns = None
     if args.state_audit:
         boost_ns, landed_ns = parse_state_audit(args.state_audit)
+    elif csv_boost is not None and csv_landed is not None:
+        boost_ns, landed_ns = csv_boost, csv_landed
+    if boost_ns is not None:
         lo = boost_ns - TRIM_PAD_NS
         hi = landed_ns + TRIM_PAD_NS
         accel = trim_window(accel, lo, hi)

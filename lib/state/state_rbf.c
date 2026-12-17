@@ -85,7 +85,7 @@ static void rbf_debounce_handler(struct k_work *work)
 
 	LOG_INF("RBF %s: vehicle %s", armed ? "removed" : "installed",
 		armed ? "ARMED" : "SAFE");
-	sm_event(armed ? "RBF removed" : "RBF installed");
+	sm_event(armed ? SM_EV_RBF_REMOVED : SM_EV_RBF_INSTALLED);
 }
 
 static void rbf_isr(const struct device *dev, struct gpio_callback *cb,

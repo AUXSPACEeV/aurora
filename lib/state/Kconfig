@@ -74,36 +74,22 @@ config AURORA_STATE_MACHINE_RBF_DEBOUNCE_MS
 
 config AURORA_STATE_MACHINE_AUDIT
 	bool "State machine audit log"
-	default y if AURORA_STATE_MACHINE && CONFIG_FILE_SYSTEM
+	default y if AURORA_STATE_MACHINE
 	help
-	  Enable a ring-buffer audit log that records timestamped state
-	  transitions and notable events.  Useful for post-flight analysis
-	  and shell diagnostics.
+	  Record timestamped state transitions and notable events.  With the
+	  data logger built in they go into the flight log as
+	  AURORA_DATA_SM_AUDIT records, and every logged measurement carries
+	  the state it was captured in.  A RAM ring of the latest entries
+	  backs the "state_machine audit" shell command.
 
 config AURORA_STATE_MACHINE_AUDIT_LOG_SIZE
-	int "Maximum number of audit log entries"
+	int "Entries kept in RAM for the shell"
 	default 32
 	depends on AURORA_STATE_MACHINE_AUDIT
 	help
-	  Size of the ring buffer used for the audit log.  Oldest entries
-	  are silently overwritten when full.
-
-config AURORA_STATE_MACHINE_AUDIT_BASE_PATH
-	string "Output directory for state machine audit files"
-	default "/state"
-	depends on AURORA_STATE_MACHINE_AUDIT
-	help
-	  Directory where the state machine audit writes output files.
-	  The final path is <base_path>/audit.<index>.
-
-config AURORA_STATE_MACHINE_AUDIT_MAX_FILES
-	int "Maximum number of files in AURORA_STATE_MACHINE_AUDIT_BASE_PATH"
-	default 200
-	depends on AURORA_STATE_MACHINE_AUDIT
-	help
-	  Maximum number of files in the directory where the audit writes
-	  output files.
-	  If the maximum is reached, old files are overwritten.
+	  Size of the RAM ring behind "state_machine audit".  Oldest
+	  entries are silently overwritten when full.  The flight log keeps
+	  its own copy (see DATA_LOGGER_SM_AUDIT_BACKLOG).
 
 config AURORA_STATE_MACHINE_RETAIN
 	bool "Stay armed after a watchdog reset on the pad"
