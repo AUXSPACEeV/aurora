@@ -29,10 +29,13 @@ conversion targets.
   time window. Each row carries one full sensor snapshot — every
   datapoint whose timestamp falls within the window is merged into the
   same row. Cells for sensor groups that did not produce a sample in a
-  given window are left empty.
+  given window are left empty. The last two columns are `state` and
+  `event` (see {ref}`sm-audit`).
 
 - **InfluxDB Line Protocol** (`CONFIG_DATA_LOGGER_CONVERT_INFLUX`):
-  conversion target. One line per datapoint, no header row.
+  conversion target. One line per datapoint, no header row. The state
+  machine state is a `state` tag, and audit entries are
+  `type=sm_audit` lines (see {ref}`sm-audit`).
 
 (bin-format)=
 
@@ -223,6 +226,70 @@ log on your computer with [`binlog.py`](/tools/binlog.md) instead. If you
 enable the conversion, it reads the file of the current session.
 `CONFIG_DATA_LOGGER_BIN_FS_PATH` is only used if nothing has been logged since
 boot.
+
+(sm-audit)=
+
+### State Machine Audit
+
+The state machine's transitions and events are part of the flight log, so
+one file holds the whole flight. Two things are recorded:
+
+- **Audit records.** Every transition and event is a record of type
+  {c:enumerator}`AURORA_DATA_SM_AUDIT` whose payload,
+  {c:struct}`aurora_bin_sm_audit`, holds the kind, the states, the event id
+  and a sequence number. It also holds the absolute time in ns, because
+  some audit records are older than the frame they are stored in (see below).
+- **The state of every record.** {c:func}`log_enqueue` stamps each
+  datapoint with the state the last audit entry left (`flags` bit
+  `AURORA_BIN_REC_FLAG_SM_STATE` and `sm_state`). Every measurement
+  therefore says which flight phase it belongs to, even if the audit
+  record of that transition was overwritten by the flash ring or dropped.
+
+Both use bytes that format version 2 left reserved and zeroed, so the
+version did not change. Logs written before have no state and no audit
+records.
+
+The state machine hands each entry to {c:func}`data_logger_sm_audit`. The
+log only opens at arming, so entries wait in a queue of
+`CONFIG_DATA_LOGGER_SM_AUDIT_BACKLOG` entries (default 32) until a log is
+live. The logger thread writes them before the next datapoint, so a log
+starts with the entries from before arming (boot, interlock, the arming
+transition itself) at the times they happened. If the queue fills up
+before arming, the oldest entry is dropped, and the gap in the sequence
+numbers shows it. An entry that arrives while the log is closing stays
+queued for the next log. Entries from a boot that never arms are not
+written anywhere: the `state_machine audit` shell command still shows the
+last ones from RAM.
+
+States and events are stored as numbers. The text formatters ask the
+weak hooks {c:func}`data_logger_sm_state_name` and
+{c:func}`data_logger_sm_event_name` for names, which the state machine
+library provides. Event ids index `SM_EVENT_LIST` in
+`include/aurora/lib/state/audit.h`, which is append-only.
+
+A converted CSV ends like this:
+
+```
+timestamp_ns,…,vbat_voltage,state,event
+1283600000,…,,IDLE,"state machine initialized"
+266164900000,…,,IDLE,"RBF removed"
+266172700000,…,,IDLE=>ARMED,"attitude calibration complete, arming"
+266196800000,…,,ARMED,
+429749500000,…,,ARMED=>BOOST,"orientation, altitude and timing threshold reached"
+429749500210,…,7.910000,BOOST,
+```
+
+Per-record state costs no storage and very little CPU. Measured on
+`qemu_x86` with instruction counting, before and after:
+
+| Path | Before | After |
+| --- | --- | --- |
+| {c:func}`log_enqueue` (about 590 calls/s in flight) | 155 instr | 183 instr |
+| `data_logger_write` (bin) | 1586 instr | 1599 instr |
+| {c:func}`data_logger_sm_audit` (about 20 per flight) | — | 222 instr |
+| Conversion to CSV, per record | 4521 instr | 4771 instr |
+
+On a 240 MHz ESP32-S3 the extra stamping is below 0.01 % of the CPU.
 
 ### Common Behaviour
 

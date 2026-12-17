@@ -18,8 +18,17 @@ On-storage layout (mirrors ``AURORA_BIN_VERSION`` 2, see
     frame  = 32-byte aurora_bin_frame_header + N * 32-byte record
     header = magic[4] "AURF", version u16, flags u16, seq u32,
              flight_id u64, base_ts_ns u64, reserved u32
-    record = type u8, channel_count u8, reserved u16, ts_delta_us u32,
-             3 * { val1 i32, val2 i32 }
+    record = type u8, channel_count u8, flags u8, sm_state u8,
+             ts_delta_us u32, 3 * { val1 i32, val2 i32 }
+
+Every record carries the state machine state it was captured in
+(``flags`` bit 0, ``sm_state``), and state machine transitions and events
+are records of their own (``type`` 8, ``sm_audit``) whose 24-byte payload
+is ``kind u8, from u8, to u8, pad u8, event u16, pad u16, seq u32,
+pad u32, ts_ns u64``.  :attr:`Segment.audit` lists them in the tuple
+format of ``plot_flight_data.parse_state_audit``, and
+:attr:`Segment.states` holds the state of every sample.  Logs written
+before these existed have ``flags`` zero and no audit records.
 
 A record whose ``type`` is ``0xFF`` marks the end of the used part of a
 frame (erased flash / 0xFF-filled padding).  All integers are
@@ -39,7 +48,11 @@ A card written by a sensor board holds both, side by side::
 
     /DATA/FLIGHT_0.bin    CONFIG_DATA_LOGGER_BASE_PATH
     /DATA/FLIGHT_0.csv
-    /STATE/AUDIT.0        CONFIG_AURORA_STATE_MACHINE_AUDIT_BASE_PATH
+
+Firmware from before the audit moved into the log also wrote one text
+audit per boot::
+
+    /STATE/AUDIT.0
 
 :func:`find_data_dir`, :func:`find_audit_dir` and :func:`scan_audits`
 locate those from the card root, so a caller can be handed the mount
@@ -93,13 +106,41 @@ HDR_DTYPE = np.dtype([
 REC_DTYPE = np.dtype([
     ("type", "u1"),
     ("channel_count", "u1"),
-    ("reserved", "<u2"),
+    ("flags", "u1"),
+    ("sm_state", "u1"),
     ("ts_delta_us", "<u4"),
     ("channels", "<i4", (DP_MAX_CHANNELS, 2)),
 ])
 
+#: The same 32 bytes as :data:`REC_DTYPE`, for an ``sm_audit`` record.
+AUDIT_REC_DTYPE = np.dtype([
+    ("type", "u1"),
+    ("channel_count", "u1"),
+    ("flags", "u1"),
+    ("sm_state", "u1"),
+    ("ts_delta_us", "<u4"),
+    ("kind", "u1"),
+    ("from", "u1"),
+    ("to", "u1"),
+    ("reserved", "u1"),
+    ("event", "<u2"),
+    ("reserved2", "<u2"),
+    ("seq", "<u4"),
+    ("reserved3", "<u4"),
+    ("ts_ns", "<u8"),
+])
+
+#: ``aurora_bin_record.flags``: ``sm_state`` is valid.
+REC_FLAG_SM_STATE = 0x01
+#: ``DL_SM_STATE_NONE``: no state recorded for a sample.
+SM_STATE_NONE = 0xFF
+#: ``enum dl_sm_audit_kind``.
+SM_AUDIT_TRANSITION = 0
+SM_AUDIT_EVENT = 1
+
 assert HDR_DTYPE.itemsize == FRAME_HDR_SIZE
 assert REC_DTYPE.itemsize == RECORD_SIZE
+assert AUDIT_REC_DTYPE.itemsize == RECORD_SIZE
 
 
 #: ``enum aurora_data`` -> logger type name (``aurora_data_names``).
@@ -112,9 +153,74 @@ TYPE_NAMES = {
     5: "sm_pose",
     6: "orientation",
     7: "vbat",
+    8: "sm_audit",
 }
 
 AURORA_DATA_COUNT = len(TYPE_NAMES)
+SM_AUDIT_TYPE = 8
+
+
+# ---------------------------------------------------------------------------
+# State machine names
+# ---------------------------------------------------------------------------
+
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+#: Where the firmware defines the names (``enum sm_state``, and the
+#: ``SM_EVENT_LIST`` the event ids index).  The log stores numbers only.
+STATE_HEADER = os.path.join(_REPO, "include", "aurora", "lib", "state",
+                            "internal", "simple.h")
+EVENT_HEADER = os.path.join(_REPO, "include", "aurora", "lib", "state",
+                            "audit.h")
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _parse_state_names(text):
+    """``{value: "NAME"}`` from the ``enum sm_state`` in ``text``."""
+    body = re.search(r"enum\s+sm_state\s*\{(.*?)\};", text, re.S)
+    names = {}
+    value = 0
+    if body:
+        for m in re.finditer(r"SM_(\w+)\s*(?:=\s*(\d+))?\s*,",
+                             re.sub(r"/\*.*?\*/", "", body.group(1),
+                                    flags=re.S)):
+            if m.group(2) is not None:
+                value = int(m.group(2))
+            names[value] = m.group(1)
+            value += 1
+    return names
+
+
+def _parse_event_names(text):
+    """``{id: "text"}`` from the ``SM_EVENT_LIST`` X-macro in ``text``."""
+    entries = re.findall(r'X\(\s*SM_EV_\w+\s*,[\s\\]*"((?:[^"\\]|\\.)*)"',
+                         text)
+    return dict(enumerate(entries))
+
+
+#: ``enum sm_state`` value -> name, e.g. ``1: "ARMED"``.
+STATE_NAMES = _parse_state_names(_read(STATE_HEADER))
+#: Event id -> text, e.g. ``4: "RBF removed"``.
+EVENT_NAMES = _parse_event_names(_read(EVENT_HEADER))
+
+
+def state_name(state):
+    """Name of a state machine state as the firmware prints it."""
+    state = int(state)
+    if state == SM_STATE_NONE:
+        return ""
+    return STATE_NAMES.get(state, str(state))
+
+
+def event_name(event):
+    """Text of a state machine event id."""
+    return EVENT_NAMES.get(int(event), f"event {int(event)}")
 
 #: Stream name -> (``enum aurora_data`` value, record channels in the
 #: column order used by ``plot_flight_data.FIELD_SPECS``).
@@ -164,7 +270,7 @@ class Segment:
 
     def __init__(self, flight_id, first_seq, last_seq, first_frame,
                  frame_count, streams, record_count, split_reason=None,
-                 meta=None):
+                 meta=None, states=None, audit=None, audit_lost=0):
         self.flight_id = flight_id
         self.first_seq = first_seq
         self.last_seq = last_seq
@@ -177,6 +283,19 @@ class Segment:
         #: One ``{key: value}`` dict per metadata frame, in log order
         #: (one per arm of the session).
         self.meta = meta or []
+        #: Stream name -> uint8 array of the state each sample was
+        #: captured in, aligned with ``streams[name]``;
+        #: :data:`SM_STATE_NONE` where the log recorded none.
+        self.states = states or {
+            name: np.full(t.size, SM_STATE_NONE, dtype=np.uint8)
+            for name, (t, _v) in streams.items()}
+        #: State machine transitions and events recorded in this segment,
+        #: as ``(t_ns, kind, from_state, to_state_or_event)`` like
+        #: ``plot_flight_data.parse_state_audit``.  Entries from before the
+        #: log opened come first, at the time they happened.
+        self.audit = audit or []
+        #: Audit entries the firmware dropped (gaps in their ``seq``).
+        self.audit_lost = audit_lost
 
     @property
     def t_start_ns(self):
@@ -293,12 +412,13 @@ def _decode_records(grid, hdrs, frame_size, keep):
     """Decode the records of the frames selected by ``keep``.
 
     ``grid`` is the (frames, frame_size) byte view of the file.  Returns
-    ``(streams, record_count)``.
+    ``(streams, states, audit, audit_lost, record_count)``, see
+    :class:`Segment`.
     """
     recs_per_frame = (frame_size - FRAME_HDR_SIZE) // RECORD_SIZE
     payload = grid[keep, FRAME_HDR_SIZE:
-                   FRAME_HDR_SIZE + recs_per_frame * RECORD_SIZE]
-    recs = payload.copy().view(REC_DTYPE).reshape(-1, recs_per_frame)
+                   FRAME_HDR_SIZE + recs_per_frame * RECORD_SIZE].copy()
+    recs = payload.view(REC_DTYPE).reshape(-1, recs_per_frame)
 
     types = recs["type"]
     # Everything from the first terminator (or corrupt type) onwards is
@@ -310,6 +430,12 @@ def _decode_records(grid, hdrs, frame_size, keep):
     ts = (base_ts[:, None] +
           recs["ts_delta_us"].astype(np.uint64) * np.uint64(1000))
 
+    has_state = (recs["flags"] & REC_FLAG_SM_STATE) != 0
+    state = np.where(has_state, recs["sm_state"],
+                     SM_STATE_NONE).astype(np.uint8)[valid]
+    audit_recs = payload.view(AUDIT_REC_DTYPE).reshape(
+        -1, recs_per_frame)[valid & (types == SM_AUDIT_TYPE)]
+
     types = types[valid]
     ts = ts[valid].astype(np.int64)
     chans = recs["channels"][valid]
@@ -318,11 +444,39 @@ def _decode_records(grid, hdrs, frame_size, keep):
     vals = chans[..., 0].astype(float) + chans[..., 1].astype(float) * 1e-6
 
     streams = {}
+    states = {}
     for name, (type_id, columns) in STREAM_SPECS.items():
         sel = types == type_id
         streams[name] = (ts[sel], vals[sel][:, list(columns)])
+        states[name] = state[sel]
 
-    return streams, int(types.size)
+    audit, audit_lost = _decode_audit(audit_recs)
+    return streams, states, audit, audit_lost, int(types.size)
+
+
+def _decode_audit(recs):
+    """Turn ``sm_audit`` records into ``parse_state_audit`` tuples.
+
+    Returns ``(entries, lost)``: the entries in time order, and how many
+    the firmware dropped as told by the gaps in their ``seq``.
+    """
+    entries = []
+    for rec in recs:
+        if rec["kind"] == SM_AUDIT_TRANSITION:
+            entries.append((int(rec["ts_ns"]), "transition",
+                            state_name(rec["from"]), state_name(rec["to"]),
+                            int(rec["seq"])))
+        else:
+            entries.append((int(rec["ts_ns"]), "event",
+                            state_name(rec["from"]), event_name(rec["event"]),
+                            int(rec["seq"])))
+
+    seqs = sorted(set(e[4] for e in entries))
+    lost = sum(b - a - 1 for a, b in zip(seqs, seqs[1:]) if b > a + 1)
+    # The firmware writes the backlog first; seq is the true order even
+    # where two entries share a timestamp.
+    entries.sort(key=lambda e: (e[0], e[4]))
+    return [e[:4] for e in entries], lost
 
 
 def read_binary_log(path, frame_size=None, split_segments=True):
@@ -397,7 +551,12 @@ def read_binary_log(path, frame_size=None, split_segments=True):
         is_meta = (hdrs["flags"][sel] & FLAG_META) != 0
         keep = np.zeros(n_frames, dtype=bool)
         keep[sel[~is_meta]] = True
-        streams, count = _decode_records(grid, hdrs, frame_size, keep)
+        streams, states, audit, lost, count = _decode_records(
+            grid, hdrs, frame_size, keep)
+        if lost:
+            warnings.append(f"{lost} state machine audit entr"
+                            f"{'y' if lost == 1 else 'ies'} lost before "
+                            f"reaching the log (backlog overflow)")
         segments.append(Segment(
             flight_id=int(hdrs["flight_id"][sel[0]]),
             first_seq=int(hdrs["seq"][sel[0]]),
@@ -408,6 +567,9 @@ def read_binary_log(path, frame_size=None, split_segments=True):
             record_count=count,
             split_reason=reason,
             meta=_decode_meta(grid, _meta_frames(hdrs, sel[is_meta])),
+            states=states,
+            audit=audit,
+            audit_lost=lost,
         ))
 
     return BinLog(path=path, frame_size=frame_size, segments=segments,
@@ -517,6 +679,31 @@ def read_csv_log(path):
         out[name] = (np.array(ts, dtype=np.int64),
                      np.array(vs, dtype=float).reshape(-1, width))
     return out
+
+
+def read_csv_audit(path):
+    """State machine transitions and events from a converter CSV.
+
+    Reads the ``state`` and ``event`` columns into
+    ``(t_ns, kind, from_state, to_state_or_event)`` tuples.  Empty for a
+    CSV from before they existed.
+    """
+    entries = []
+    with open(path, newline="") as f:
+        reader = csv.DictReader(line for line in f
+                                if not line.startswith("#"))
+        for row in reader:
+            try:
+                t_ns = int(row["timestamp_ns"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            state = row.get("state") or ""
+            hops = state.split("=>")
+            for src, dst in zip(hops, hops[1:]):
+                entries.append((t_ns, "transition", src, dst))
+            for event in filter(None, (row.get("event") or "").split("; ")):
+                entries.append((t_ns, "event", hops[0], event))
+    return entries
 
 
 def read_influx_log(path):
@@ -721,25 +908,39 @@ def scan_audits(path):
 # CLI
 # ---------------------------------------------------------------------------
 
-def _write_csv(streams, out_path):
-    """Write ``streams`` back out in the converter's CSV column layout."""
+def _write_csv(streams, out_path, states=None, audit=None):
+    """Write ``streams`` in the converter's CSV column layout.
+
+    One row per sample.  ``states`` (stream -> per-sample state, see
+    :attr:`Segment.states`) fills the ``state`` column, and ``audit``
+    (:attr:`Segment.audit` tuples) adds a row per transition (``state`` =
+    ``FROM=>TO``) and event (``event`` = its text).
+    """
     names = list(CSV_COLUMNS)
     rows = []
     for stream, (t_ns, vals) in streams.items():
+        stream_states = (states or {}).get(stream)
         for i in range(t_ns.size):
-            rows.append((int(t_ns[i]), stream, vals[i]))
+            state = (state_name(stream_states[i])
+                     if stream_states is not None else "")
+            rows.append((int(t_ns[i]), stream, vals[i], state, ""))
+    for t_ns, kind, src, dst in audit or []:
+        if kind == "transition":
+            rows.append((t_ns, None, None, f"{src}=>{dst}", ""))
+        else:
+            rows.append((t_ns, None, None, src, dst))
     rows.sort(key=lambda r: r[0])
 
     with open(out_path, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["timestamp_ns"] + names)
-        for t_ns, stream, vals in rows:
+        writer.writerow(["timestamp_ns"] + names + ["state", "event"])
+        for t_ns, stream, vals, state, event in rows:
             cells = [""] * len(names)
             for i, name in enumerate(names):
                 target, col = CSV_COLUMNS[name]
                 if target == stream and col < len(vals):
                     cells[i] = f"{vals[col]:.6f}"
-            writer.writerow([t_ns] + cells)
+            writer.writerow([t_ns] + cells + [state, event])
 
 
 def main():
@@ -792,10 +993,20 @@ def main():
         for name, count in seg.stream_counts().items():
             if count:
                 print(f"    {name:<14} {count} samples")
+        if seg.audit:
+            print("    state machine :")
+        for t_ns, kind, src, dst in seg.audit:
+            what = f"{src} -> {dst}" if kind == "transition" else \
+                f"[{src}] {dst}"
+            print(f"      {t_ns / 1e9:>12.3f} s  {what}")
 
     if args.csv:
         streams = load_streams(args.path)
-        _write_csv(streams, args.csv)
+        states = {name: np.concatenate([s.states[name]
+                                        for s in log.segments])
+                  for name in STREAM_SPECS}
+        audit = [e for s in log.segments for e in s.audit]
+        _write_csv(streams, args.csv, states=states, audit=audit)
         print(f"\nwrote {args.csv}")
 
     return 0

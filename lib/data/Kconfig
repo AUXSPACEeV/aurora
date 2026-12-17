@@ -388,6 +388,17 @@ config DATA_LOGGER_INFLUX_BUF_SIZE
 
 endif # DATA_LOGGER_CONVERT_INFLUX
 
+config DATA_LOGGER_SM_AUDIT_BACKLOG
+	int "State machine audit entries kept until a log opens"
+	default 32
+	range 1 1024
+	help
+	  State machine transitions and events are part of the flight log
+	  (AURORA_DATA_SM_AUDIT records).  The log only opens at arming, so
+	  the entries from before that wait in a queue of this depth and are
+	  written first once it is live.  When it is full the oldest entry is
+	  dropped.  Each entry costs 40 bytes of RAM.
+
 config DATA_LOGGER_MAX_LOGGERS
 	int "Maximum number of data logger instances"
 	default 4

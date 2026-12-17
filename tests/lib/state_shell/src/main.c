@@ -391,7 +391,7 @@ ZTEST(state_shell_tests, test_audit_records_transition)
 ZTEST(state_shell_tests, test_audit_records_event)
 {
 	/* Record an event manually (sm_init event was cleared by fixture) */
-	sm_audit_event(SM_IDLE, "test event");
+	sm_audit_event(SM_IDLE, SM_EV_THRESHOLDS_CHANGED);
 	zassert_true(sm_audit_count() > 0, "Should have audit entries");
 
 	execute_and_check("state_machine audit", "event");

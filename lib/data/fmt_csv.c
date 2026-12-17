@@ -15,6 +15,11 @@
  *   sm_kinematics_accel, sm_kinematics_accel_vert, sm_kinematics_velocity,
  *   sm_pose_altitude, sm_pose_orientation
  *
+ * followed by two state machine columns:
+ *   state  the state the row's samples were captured in, or "FROM=>TO" when
+ *          a transition falls into the row
+ *   event  the state machine events of the row, "; "-separated and quoted
+ *
  * Sensor values are written as "integer.fraction" with six decimal places
  * (Zephyr sensor_value convention). The timestamp is the first sample in
  * the cluster, in nanoseconds.
@@ -108,6 +113,11 @@ struct csv_ctx {
 	bool present[CSV_COLUMN_COUNT];
 	struct sensor_value values[CSV_COLUMN_COUNT];
 
+	/* State machine columns of the pending row. */
+	uint8_t state;
+	char transition[48];
+	char events[160];
+
 	/* RAM staging buffer for fs_write coalescing.  Pointer to the
 	 * shared static buffer; @c used tracks how many bytes are pending.
 	 */
@@ -170,6 +180,90 @@ static int format_sensor_value(char *buf, size_t bufsz,
 			(int)sv->val1, (int)sv->val2);
 }
 
+/* Append @p text to the NUL-terminated @p buf, truncating to fit. */
+static void append(char *buf, size_t size, const char *text)
+{
+	size_t used = strlen(buf);
+
+	if (used + 1 < size) {
+		strncat(buf, text, size - used - 1);
+	}
+}
+
+/* Write @p text as a quoted CSV cell, doubling any quotes. */
+static int write_quoted(struct csv_ctx *ctx, const char *text)
+{
+	int rc = write_all(ctx, "\"", 1);
+
+	while (rc == 0 && *text != '\0') {
+		size_t len = strcspn(text, "\"");
+
+		rc = write_all(ctx, text, len);
+		text += len;
+		if (rc == 0 && *text == '"') {
+			rc = write_all(ctx, "\"\"", 2);
+			text++;
+		}
+	}
+
+	return rc == 0 ? write_all(ctx, "\"", 1) : rc;
+}
+
+static int write_sm_columns(struct csv_ctx *ctx)
+{
+	char name[24];
+	int rc = write_all(ctx, ",", 1);
+
+	if (rc == 0 && ctx->transition[0] != '\0') {
+		rc = write_all(ctx, ctx->transition, strlen(ctx->transition));
+	} else if (rc == 0) {
+		int len = data_logger_sm_state_fmt(name, sizeof(name),
+						   ctx->state);
+
+		rc = write_all(ctx, name, MIN((size_t)MAX(len, 0),
+					     sizeof(name) - 1));
+	}
+
+	if (rc == 0) {
+		rc = write_all(ctx, ",", 1);
+	}
+	if (rc == 0 && ctx->events[0] != '\0') {
+		rc = write_quoted(ctx, ctx->events);
+	}
+
+	return rc;
+}
+
+/* Fold an SM audit record into the pending row. */
+static void add_sm_audit(struct csv_ctx *ctx, const struct dl_sm_audit *a)
+{
+	char name[32];
+
+	if (a->kind == DL_SM_AUDIT_TRANSITION) {
+		if (ctx->transition[0] == '\0') {
+			(void)data_logger_sm_state_fmt(name, sizeof(name),
+						       a->from);
+			append(ctx->transition, sizeof(ctx->transition), name);
+		}
+		(void)data_logger_sm_state_fmt(name, sizeof(name), a->to);
+		append(ctx->transition, sizeof(ctx->transition), "=>");
+		append(ctx->transition, sizeof(ctx->transition), name);
+		return;
+	}
+
+	const char *text = data_logger_sm_event_name(a->event);
+
+	if (text == NULL) {
+		(void)snprintf(name, sizeof(name), "event %u",
+			       (unsigned int)a->event);
+		text = name;
+	}
+	if (ctx->events[0] != '\0') {
+		append(ctx->events, sizeof(ctx->events), "; ");
+	}
+	append(ctx->events, sizeof(ctx->events), text);
+}
+
 static int flush_row(struct csv_ctx *ctx)
 {
 	if (!ctx->group_active) {
@@ -207,6 +301,11 @@ static int flush_row(struct csv_ctx *ctx)
 		}
 	}
 
+	rc = write_sm_columns(ctx);
+	if (rc != 0) {
+		return rc;
+	}
+
 	rc = write_all(ctx, "\n", 1);
 	if (rc != 0) {
 		return rc;
@@ -214,6 +313,8 @@ static int flush_row(struct csv_ctx *ctx)
 
 	ctx->group_active = false;
 	memset(ctx->present, 0, sizeof(ctx->present));
+	ctx->transition[0] = '\0';
+	ctx->events[0] = '\0';
 	return 0;
 }
 
@@ -242,6 +343,7 @@ static int csv_init(struct data_logger *logger, const char *path)
 
 	ctx->buf = csv_write_buf;
 	ctx->used = 0;
+	ctx->state = DL_SM_STATE_NONE;
 	logger->ctx = ctx;
 	return 0;
 }
@@ -265,6 +367,11 @@ static int csv_write_header(struct data_logger *logger)
 		if (rc != 0) {
 			return rc;
 		}
+	}
+
+	rc = write_all(ctx, ",state,event", strlen(",state,event"));
+	if (rc != 0) {
+		return rc;
 	}
 
 	return write_all(ctx, "\n", 1);
@@ -293,6 +400,18 @@ static int csv_write_datapoint(struct data_logger *logger,
 	if (!ctx->group_active) {
 		ctx->group_start_ns = dp->timestamp_ns;
 		ctx->group_active = true;
+	}
+
+	/* The state carries over to later rows until a record says otherwise,
+	 * so a row whose samples carry no state still shows the last known.
+	 */
+	if (dp->flags & DP_FLAG_SM_STATE) {
+		ctx->state = dp->sm_state;
+	}
+
+	if (dp->type == AURORA_DATA_SM_AUDIT) {
+		add_sm_audit(ctx, &dp->sm_audit);
+		return 0;
 	}
 
 	for (uint8_t ch = 0; ch < dp->channel_count && ch < DP_MAX_CHANNELS;

@@ -24,9 +24,11 @@
 #include <aurora/lib/state/state.h>
 #include "state_internal.h"
 
-#if defined(CONFIG_AURORA_STATE_MACHINE_AUDIT)
 #include <aurora/lib/state/audit.h>
-#endif /* CONFIG_AURORA_STATE_MACHINE_AUDIT */
+
+#if defined(CONFIG_DATA_LOGGER)
+#include <aurora/lib/data_logger.h>
+#endif /* CONFIG_DATA_LOGGER */
 
 #if defined(CONFIG_AURORA_STATE_MACHINE_RETAIN)
 #include <aurora/lib/state/retain.h>
@@ -91,14 +93,44 @@ void sm_transition(enum sm_state new_state)
 }
 
 /* sm_event – see state_internal.h */
-void sm_event(const char *msg)
+void sm_event(enum sm_event_id event)
 {
 #if defined(CONFIG_AURORA_STATE_MACHINE_AUDIT)
-	sm_audit_event(current_state, msg);
+	sm_audit_event(current_state, event);
 #else
-	ARG_UNUSED(msg);
+	ARG_UNUSED(event);
 #endif /* CONFIG_AURORA_STATE_MACHINE_AUDIT */
 }
+
+#define SM_EVENT_TEXT(id, text) [id] = text,
+static const char *const sm_event_text[SM_EV_COUNT] = {
+	SM_EVENT_LIST(SM_EVENT_TEXT)
+};
+
+/* sm_event_str – see audit.h */
+const char *sm_event_str(enum sm_event_id event)
+{
+	if ((unsigned int)event >= SM_EV_COUNT) {
+		return "unknown event";
+	}
+
+	return sm_event_text[event];
+}
+
+#if defined(CONFIG_DATA_LOGGER)
+/* The data logger stores states and events as numbers; these give its
+ * text formatters the names.  See data_logger.h.
+ */
+const char *data_logger_sm_state_name(uint8_t state)
+{
+	return sm_state_str((enum sm_state)state);
+}
+
+const char *data_logger_sm_event_name(uint16_t event)
+{
+	return event < SM_EV_COUNT ? sm_event_text[event] : NULL;
+}
+#endif /* CONFIG_DATA_LOGGER */
 
 /*-----------------------------------------------------------
  * Error handling
@@ -131,7 +163,7 @@ void sm_do_error_handling(enum sm_error_reason reason)
 
 	ret = err_hdl.cb(err_reason, err_hdl.args);
 	if (ret == 0) {
-		sm_event("error mitigated, returning to IDLE");
+		sm_event(SM_EV_ERROR_MITIGATED);
 		sm_backend_stop_timers();
 		err_reason = SM_ERR_UNKNOWN;
 		sm_transition(SM_IDLE);
@@ -186,7 +218,7 @@ void sm_init(const struct sm_thresholds *cfg,
 	sm_backend_init(cfg);
 	current_state = SM_IDLE;
 	err_reason = SM_ERR_UNKNOWN;
-	sm_event("state machine initialized");
+	sm_event(SM_EV_INITIALIZED);
 
 	if (sm_err_hdl != NULL) {
 		err_hdl.cb = sm_err_hdl->cb;
@@ -203,7 +235,7 @@ void sm_init(const struct sm_thresholds *cfg,
 				LOG_WRN("watchdog reset during %s, but the RBF "
 					"interlock reports safe; staying in IDLE",
 					sm_state_str(resumed));
-				sm_event("recovery refused: interlock safe");
+				sm_event(SM_EV_WDT_REFUSED_SAFE);
 				sm_retain_invalidate();
 				return;
 			}
@@ -215,7 +247,7 @@ void sm_init(const struct sm_thresholds *cfg,
 				(unsigned int)sm_retain_recovery_count());
 
 			sm_transition(resumed);
-			sm_event("recovered after watchdog reset");
+			sm_event(SM_EV_WDT_RECOVERED);
 		}
 	}
 #endif /* CONFIG_AURORA_STATE_MACHINE_RETAIN */
@@ -229,7 +261,7 @@ int sm_set_thresholds(const struct sm_thresholds *cfg)
 	}
 
 	sm_backend_set_thresholds(cfg);
-	sm_event("thresholds changed");
+	sm_event(SM_EV_THRESHOLDS_CHANGED);
 
 	return 0;
 }
@@ -242,7 +274,7 @@ void sm_deinit(void)
 		memset(&last_inputs, 0, sizeof(last_inputs));
 		last_inputs_ms = -1;
 	}
-	sm_event("state machine reset");
+	sm_event(SM_EV_RESET);
 	current_state = SM_IDLE;
 	err_reason = SM_ERR_UNKNOWN;
 

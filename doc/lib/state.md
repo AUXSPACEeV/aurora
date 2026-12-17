@@ -316,6 +316,11 @@ stays armed without it.
 
 ### Reading the audit log
 
+The audit is stored in the flight log, next to the measurements (see the
+data logger's *State Machine Audit* section). `tools/binlog.py LOG.bin`
+prints it, and the `state` and `event` columns of a converted CSV hold it.
+The `state_machine audit` shell command shows the latest entries from RAM.
+
 A recovery leaves a recognisable trace:
 
 ```

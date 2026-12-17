@@ -12,6 +12,12 @@
  * There is no header row; the measurement name is taken from
  * CONFIG_DATA_LOGGER_INFLUX_MEASUREMENT (default: "telemetry").
  *
+ * Datapoints that carry a state machine state get it as a tag, and state
+ * machine audit entries are lines of their own:
+ *   telemetry,type=accel,state=BOOST x=...,y=...,z=... 1700000000000
+ *   telemetry,type=sm_audit,state=BOOST kind="transition",from="ARMED",to="BOOST",seq=7i 1700000000000
+ *   telemetry,type=sm_audit,state=IDLE kind="event",event="RBF removed",seq=2i 1700000000000
+ *
  * Field names per sensor group:
  *   baro      → temp, pres
  *   accel → x, y, z
@@ -119,6 +125,64 @@ static int influx_write_header(struct data_logger *logger)
 	return 0;
 }
 
+/* Copy @p text into @p dst as a line-protocol string field value: quoted,
+ * with quotes and backslashes escaped.
+ */
+static int influx_quote(char *dst, size_t dst_size, const char *text)
+{
+	size_t o = 0;
+
+	if (dst_size < 3) {
+		return -ENOMEM;
+	}
+	dst[o++] = '"';
+	for (; *text != '\0'; text++) {
+		if (o + 3 >= dst_size) {
+			return -ENOMEM;
+		}
+		if (*text == '"' || *text == '\\') {
+			dst[o++] = '\\';
+		}
+		dst[o++] = *text;
+	}
+	dst[o++] = '"';
+	dst[o] = '\0';
+	return (int)o;
+}
+
+/* Fields of an AURORA_DATA_SM_AUDIT line. */
+static int influx_format_sm_audit(char *dst, size_t dst_size,
+				  const struct dl_sm_audit *a)
+{
+	char from[24];
+	char to[24];
+	char quoted[80];
+	int n;
+
+	if (a->kind == DL_SM_AUDIT_TRANSITION) {
+		(void)data_logger_sm_state_fmt(from, sizeof(from), a->from);
+		(void)data_logger_sm_state_fmt(to, sizeof(to), a->to);
+		n = snprintf(dst, dst_size,
+			     "kind=\"transition\",from=\"%s\",to=\"%s\",seq=%ui",
+			     from, to, (unsigned int)a->seq);
+	} else {
+		const char *text = data_logger_sm_event_name(a->event);
+
+		if (text == NULL) {
+			(void)snprintf(to, sizeof(to), "event %u",
+				       (unsigned int)a->event);
+			text = to;
+		}
+		if (influx_quote(quoted, sizeof(quoted), text) < 0) {
+			return -ENOMEM;
+		}
+		n = snprintf(dst, dst_size, "kind=\"event\",event=%s,seq=%ui",
+			     quoted, (unsigned int)a->seq);
+	}
+
+	return (n < 0 || n >= (int)dst_size) ? -ENOMEM : n;
+}
+
 static int influx_format_line(char *dst, size_t dst_size,
 			      const struct datapoint *dp)
 {
@@ -127,7 +191,7 @@ static int influx_format_line(char *dst, size_t dst_size,
 
 	/* measurement,type=<name> */
 	n = snprintf(dst + offset, dst_size - offset,
-		     "%s,type=%s ",
+		     "%s,type=%s",
 		     CONFIG_DATA_LOGGER_INFLUX_MEASUREMENT,
 		     data_logger_type_name(dp->type));
 	if (n < 0 || n >= (int)(dst_size - offset)) {
@@ -135,7 +199,38 @@ static int influx_format_line(char *dst, size_t dst_size,
 	}
 	offset += n;
 
-	/* fields: name=val1.val2 (comma-separated, six decimal places) */
+	/* ,state=<name> */
+	if (dp->flags & DP_FLAG_SM_STATE) {
+		char state[24];
+
+		(void)data_logger_sm_state_fmt(state, sizeof(state),
+					       dp->sm_state);
+		n = snprintf(dst + offset, dst_size - offset, ",state=%s",
+			     state);
+		if (n < 0 || n >= (int)(dst_size - offset)) {
+			return -ENOMEM;
+		}
+		offset += n;
+	}
+
+	if (offset + 1 >= (int)dst_size) {
+		return -ENOMEM;
+	}
+	dst[offset++] = ' ';
+	dst[offset] = '\0';
+
+	if (dp->type == AURORA_DATA_SM_AUDIT) {
+		n = influx_format_sm_audit(dst + offset, dst_size - offset,
+					   &dp->sm_audit);
+		if (n < 0) {
+			return n;
+		}
+		offset += n;
+	}
+
+	/* fields: name=val1.val2 (comma-separated, six decimal places).
+	 * An audit line has channel_count 0.
+	 */
 	for (int i = 0; i < dp->channel_count && i < DP_MAX_CHANNELS; i++) {
 		const struct sensor_value *sv = &dp->channels[i];
 		const char *fname = field_names_for(dp->type, i);

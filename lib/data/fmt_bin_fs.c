@@ -317,23 +317,7 @@ static int bin_fs_write_datapoint(struct data_logger *logger,
 	struct aurora_bin_record *rec =
 		(struct aurora_bin_record *)(bin_frame + ctx->prod_used);
 
-	uint64_t delta_ns = dp->timestamp_ns >= h->base_ts_ns
-		? dp->timestamp_ns - h->base_ts_ns : 0;
-
-	rec->type          = (uint8_t)dp->type;
-	rec->channel_count = dp->channel_count;
-	rec->reserved      = 0;
-	rec->ts_delta_us   = (uint32_t)(delta_ns / 1000U);
-
-	for (int i = 0; i < DP_MAX_CHANNELS; i++) {
-		if (i < dp->channel_count) {
-			rec->channels[i].val1 = dp->channels[i].val1;
-			rec->channels[i].val2 = dp->channels[i].val2;
-		} else {
-			rec->channels[i].val1 = 0;
-			rec->channels[i].val2 = 0;
-		}
-	}
+	bin_record_encode(rec, dp, h->base_ts_ns);
 
 	ctx->prod_used += BIN_REC_SIZE;
 

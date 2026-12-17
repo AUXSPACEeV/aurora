@@ -27,16 +27,19 @@ plots the GUI shows are the plots the CLI writes.
   `FLIGHT_N.bin` first, then the converter's `FLIGHT_N.csv` and
   `FLIGHT_N.influx`. Selecting one decodes it and lists the flights it
   holds.
-- **Lists the card's state audits.** The state machine writes one
-  `AUDIT.<n>` per boot to `CONFIG_AURORA_STATE_MACHINE_AUDIT_BASE_PATH`
-  (`/STATE`), and nothing in a flight log points back at the audit that
-  was running while it was written. So the sidebar lists them all, each
-  with the number of flights and the timespan it covers, and the
-  pairing is the operator's to make.
-- **Finds the flight window.** Binary logs record sensor data only, so
-  there is no `ARMED → BOOST` transition in the file. The audit picked
-  in the sidebar supplies one when it has one; otherwise the boost and
-  touchdown instants are recovered from the measurements using the same
+- **Uses the audit inside the log.** Current firmware records the state
+  machine's transitions and events in the flight log itself (see the data
+  logger's *State Machine Audit* section), and *Automatic* cuts the
+  flights by that: the window starts at the log's own `ARMED → BOOST`.
+- **Lists the card's older state audits.** Firmware from before that
+  wrote one `AUDIT.<n>` per boot to `/STATE`, and nothing in its flight
+  logs points back at the audit that was running while they were
+  written. So the sidebar lists them all, each with the number of
+  flights and the timespan it covers, and the pairing is the operator's
+  to make.
+- **Finds the flight window.** The audit in use supplies the
+  `ARMED → BOOST` when it has one; otherwise the boost and touchdown
+  instants are recovered from the measurements using the same
   heuristics the CLI falls back to, and the status bar and plot title
   say which signal they came from.
 - **Splits a log into segments.** One `.bin` is one boot session, but a
@@ -69,7 +72,7 @@ python3 tools/flight_log_gui.py [PATH]
 | Area | What it holds |
 |---|---|
 | **Flight logs** | Tree of the opened card. Selecting a file decodes it and hangs its flights underneath. |
-| **State audit** | The audits reachable from the card — `STATE/AUDIT.<n>`, or a single `state_audit` next to the logs — plus two standing choices. *Automatic* applies the audit whose transitions fall inside the log's timeline (the row says which one won) and *None* always recovers the window from the measurements. Picking one re-cuts the log without decoding it again. |
+| **State audit** | The audit files reachable from the card — `STATE/AUDIT.<n>`, or a single `state_audit` next to the logs — plus two standing choices. *Automatic* uses the audit inside the log when it has one, and otherwise applies the audit file whose transitions fall inside the log's timeline (the row says which one won). *None* always recovers the window from the measurements. Picking one re-cuts the log without decoding it again. |
 | **Graphs** | The panels this flight has data for. Multi-select (ctrl/shift-click) to stack a subset; **All** / **None** are shortcuts. |
 | **Window** | *Flight window* trims to the detected flight plus the pre-boost / post-end margins; *Whole log* plots the recording end to end. `Kalman R` feeds the NIS-gate replay and should match `CONFIG_FILTER_R_MILLISCALE / 1000`. |
 | **Summary** | Frame and record counts, `flight_id`, peak altitude and velocity, per-stream sample counts, and any decode warnings. |

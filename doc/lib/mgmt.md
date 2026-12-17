@@ -128,14 +128,16 @@ shell, not by the sensor rates.
 
 ### Log Files
 
-The data logger, the state machine audit and the file log backend write to
-the SD card. With `CONFIG_AURORA_MGMT_FILES` (on by default when
+The data logger (which also holds the state machine audit) and the file log
+backend write to the SD card. With `CONFIG_AURORA_MGMT_FILES` (on by default when
 `CONFIG_MCUMGR_GRP_FS` is enabled), a ground tool can download their files
 without taking the card out:
 
 - `files` without `dir` returns the exposed directories. They come from the
   `CONFIG_AURORA_MGMT_FILES_*_DIR` options, which default to the directories
-  of the data logger, the audit and the log backend.
+  of the data logger and the log backend. The audit directory is empty by
+  default: current firmware writes the audit into the flight log, and the
+  option only exposes the `STATE/` directory older firmware left on a card.
 - `files` with `dir` lists the files directly in it, with their sizes, as
   many as fit into one response. If more follow, `next` is the `start` to
   ask for next. A file created or deleted between two pages can shift the

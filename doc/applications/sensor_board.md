@@ -398,10 +398,11 @@ CONFIG_AURORA_FAKE_SENSORS_REPLAY_INPUT="flight_logs/<campaign>/<flight>/flights
 ```
 
 (Paths are relative to the aurora module root.) During the build, the
-[`gen_flight_replay.py`](/tools/gen_flight_replay.md) tool turns the CSV,
-and (if a sibling `state_audit` file is present) the trimmed
-`[BOOST - 4 s, LANDED + 4 s]` window, into a generated `replay_data.c`
-that is linked into the firmware.
+[`gen_flight_replay.py`](/tools/gen_flight_replay.md) tool turns the CSV
+into a generated `replay_data.c`, trimmed to the
+`[BOOST - 4 s, LANDED + 4 s]` window if the CSV's `state` column holds those
+transitions (or a sibling `state_audit` file from older firmware does). The
+generated file is linked into the firmware.
 
 Before launch, the replay backend keeps the rocket "pad-stationary" by
 returning the very first recorded sample, so attitude calibration converges

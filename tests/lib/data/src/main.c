@@ -1369,7 +1369,8 @@ ZTEST(data_logger_convert, test_convert_skips_stale_flight)
 	rec->type          = (uint8_t)AURORA_DATA_BARO;
 	rec->channel_count = 2;
 	rec->ts_delta_us   = 0;
-	rec->reserved      = 0;
+	rec->flags         = 0; /* written before records carried a state */
+	rec->sm_state      = 0;
 	rec->channels[0].val1 = 99;
 	rec->channels[0].val2 = 0;
 	rec->channels[1].val1 = 100000;
@@ -1424,6 +1425,108 @@ ZTEST(data_logger_convert, test_convert_empty_partition)
 
 	zassert_true(n > 0, "CSV must at least carry the header row");
 	zassert_not_null(strstr(buf, "timestamp_ns"), NULL);
+}
+
+extern struct k_msgq log_msgq;
+extern struct k_msgq sm_audit_msgq;
+
+static K_THREAD_STACK_DEFINE(e2e_logger_stack, 4096);
+static struct k_thread e2e_logger_thread;
+
+/* The row in @p csv that starts with timestamp @p ts, or NULL. */
+static const char *csv_row(const char *csv, const char *ts)
+{
+	char head[24];
+
+	snprintk(head, sizeof(head), "\n%s,", ts);
+	return strstr(csv, head);
+}
+
+/**
+ * @brief State machine audit entries end up in the flight log, including
+ *        the ones from before it opened, with their own timestamps.
+ *
+ * Runs the real logger thread: the entries queued before the log is live
+ * must lead the converted CSV, at the time they happened rather than the
+ * time the log opened, and the datapoints must carry the state.
+ */
+ZTEST(data_logger_convert, test_sm_audit_in_flight_log)
+{
+	static char csv[2048];
+	const struct dl_sm_audit init = {
+		.kind = DL_SM_AUDIT_EVENT, .from = 0, .to = 0, .event = 0,
+	};
+	const struct dl_sm_audit arm = {
+		.kind = DL_SM_AUDIT_TRANSITION, .from = 0, .to = 1,
+	};
+	const struct dl_sm_audit boost = {
+		.kind = DL_SM_AUDIT_TRANSITION, .from = 1, .to = 2,
+	};
+
+	k_msgq_purge(&log_msgq);
+	k_msgq_purge(&sm_audit_msgq);
+
+	/* Before the log exists: boot and arming. */
+	data_logger_sm_audit(1000, &init);
+	data_logger_sm_audit(50000000, &arm); /* past any CSV row window */
+
+	zassert_ok(data_logger_init(&sm_logger, "e2e",
+				    &data_logger_bin_formatter), NULL);
+	data_logger_set_default(&sm_logger);
+	zassert_ok(data_logger_start(&sm_logger), NULL);
+	atomic_set(&sm_logger_live, 1);
+
+	k_thread_create(&e2e_logger_thread, e2e_logger_stack,
+			K_THREAD_STACK_SIZEOF(e2e_logger_stack), logger_task,
+			NULL, NULL, NULL, K_PRIO_PREEMPT(5), 0, K_NO_WAIT);
+
+	const uint64_t t0 = k_ticks_to_ns_floor64(k_uptime_ticks());
+	struct datapoint baro = {
+		.timestamp_ns = t0,
+		.type = AURORA_DATA_BARO,
+		.channel_count = 2,
+		.channels = {{21, 0}, {99, 0}},
+	};
+
+	log_enqueue(&baro);
+	k_sleep(K_MSEC(20));
+	data_logger_sm_audit(t0 + 50000000, &boost);
+	baro.timestamp_ns = t0 + 100000000;
+	baro.channels[0].val1 = 22;
+	log_enqueue(&baro);
+	k_sleep(K_MSEC(20));
+
+	atomic_set(&sm_logger_live, 0);
+	k_thread_abort(&e2e_logger_thread);
+	zassert_ok(data_logger_stop(&sm_logger), NULL);
+	zassert_ok(data_logger_close(&sm_logger), NULL);
+	data_logger_set_default(NULL);
+
+	zassert_equal(k_msgq_num_used_get(&sm_audit_msgq), 0,
+		      "the live log must have taken every audit entry");
+
+	zassert_ok(data_logger_convert(&data_logger_csv_formatter,
+				       RT_CSV_PATH), NULL);
+	zassert_true(read_file(RT_CSV_PATH, csv, sizeof(csv)) > 0, NULL);
+
+	const char *r_init = csv_row(csv, "1000");
+	const char *r_arm = csv_row(csv, "50000000");
+	const char *r_baro = strstr(csv, "21.000000");
+	const char *r_baro2 = strstr(csv, "22.000000");
+
+	zassert_not_null(r_init, "boot entry must keep its time:\n%s", csv);
+	zassert_not_null(r_arm, "arm entry must keep its time:\n%s", csv);
+	zassert_not_null(r_baro, "%s", csv);
+	zassert_not_null(r_baro2, "%s", csv);
+	zassert_true(r_init < r_arm && r_arm < r_baro,
+		     "the backlog must lead the log:\n%s", csv);
+	zassert_not_null(strstr(r_init, ",IDLE,\"state machine initialized\"\n"),
+			 "%s", csv);
+	zassert_not_null(strstr(r_arm, ",IDLE=>ARMED,\n"), "%s", csv);
+	zassert_not_null(strstr(r_baro, ",ARMED,\n"),
+			 "a sample taken while armed must say so:\n%s", csv);
+	zassert_not_null(strstr(csv, ",ARMED=>BOOST,\n"), "%s", csv);
+	zassert_not_null(strstr(r_baro2, ",BOOST,\n"), "%s", csv);
 }
 
 #endif /* CONFIG_DATA_LOGGER_BIN && CONFIG_DATA_LOGGER_CONVERT[_CSV] */

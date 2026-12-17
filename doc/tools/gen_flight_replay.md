@@ -44,10 +44,12 @@ optional `accel_{x,y,z}`, `gyro_{x,y,z}` and `baro_pres` / `baro_temp`
 columns. Empty cells are simply skipped, which is convenient because the
 logger only fills the columns of the sensor that produced a given row.
 
-Optionally, a **`state_audit`** file from the same flight may be passed in.
-This is the human-readable transition log written by the flight state
-machine. The script parses the `BOOST` and `LANDED` transitions out of it
-and trims the sample arrays to a window of:
+A CSV from current firmware also has a `state` column, where a transition
+row reads `FROM=>TO`. The script takes the `BOOST` and `LANDED` transitions
+from it. For a CSV from older firmware, which has no such column, the
+**`state_audit`** file that firmware wrote for the same flight may be
+passed in instead; it wins over the column when given. Either way the
+sample arrays are trimmed to a window of:
 
 ```
 [BOOST  - 4 s, LANDED + 4 s]
@@ -89,7 +91,7 @@ python3 tools/gen_flight_replay.py \
 |---|---|
 | `--input` | Path to a `flights.csv` produced by the data logger. |
 | `--output` | Destination path for the generated C source file. |
-| `--state-audit` | Optional. State machine audit log from the *same* flight. When present, samples are trimmed to `[BOOST - 4 s, LANDED + 4 s]`. |
+| `--state-audit` | Optional. State machine audit log from the *same* flight, as older firmware wrote it. When present, samples are trimmed to `[BOOST - 4 s, LANDED + 4 s]`. Without it the CSV's own `state` column is used, if it has the transitions. |
 
 The script exits with a non-zero status (and a message on `stderr`) if:
 

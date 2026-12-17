@@ -92,6 +92,7 @@ static const char *const aurora_data_names[AURORA_DATA_COUNT] = {
 	[AURORA_DATA_SM_POSE]       = "sm_pose",
 	[AURORA_DATA_ORIENTATION]   = "orientation",
 	[AURORA_DATA_VBAT]          = "vbat",
+	[AURORA_DATA_SM_AUDIT]      = "sm_audit",
 };
 
 /* data_logger_type_name – see data_logger.h */
@@ -101,6 +102,40 @@ const char *data_logger_type_name(enum aurora_data type)
 		return "unknown";
 
 	return aurora_data_names[type];
+}
+
+/* -------------------------------------------------------------------------- */
+/*  State machine names                                                       */
+/* -------------------------------------------------------------------------- */
+
+/* Overridden by the state machine library, which owns the enums. */
+__weak const char *data_logger_sm_state_name(uint8_t state)
+{
+	ARG_UNUSED(state);
+	return NULL;
+}
+
+__weak const char *data_logger_sm_event_name(uint16_t event)
+{
+	ARG_UNUSED(event);
+	return NULL;
+}
+
+/* data_logger_sm_state_fmt – see data_logger.h */
+int data_logger_sm_state_fmt(char *buf, size_t size, uint8_t state)
+{
+	const char *name;
+
+	if (state == DL_SM_STATE_NONE) {
+		return snprintf(buf, size, "%s", "");
+	}
+
+	name = data_logger_sm_state_name(state);
+	if (name != NULL) {
+		return snprintf(buf, size, "%s", name);
+	}
+
+	return snprintf(buf, size, "%u", (unsigned int)state);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -728,10 +763,77 @@ void converter_task(void *, void *, void *)
 #endif /* CONFIG_DATA_LOGGER_CONVERT */
 
 K_MSGQ_DEFINE(log_msgq, sizeof(struct datapoint), LOG_MSGQ_DEPTH, 4);
+
+/* State machine audit entries wait here until a flight log is live, so they
+ * never compete with sensor data for log_msgq and are never dropped for
+ * being early.  Only the logger thread takes from it, and only while it
+ * can write them.
+ */
+K_MSGQ_DEFINE(sm_audit_msgq, sizeof(struct datapoint),
+	      CONFIG_DATA_LOGGER_SM_AUDIT_BACKLOG, 4);
+
+/* Current state machine state, as the last audit entry left it. */
+static atomic_t sm_state_now = ATOMIC_INIT(DL_SM_STATE_NONE);
+static atomic_t sm_audit_seq;
+
+/* data_logger_sm_audit – see data_logger.h */
+void data_logger_sm_audit(uint64_t timestamp_ns, const struct dl_sm_audit *entry)
+{
+	struct datapoint dp = {
+		.timestamp_ns = timestamp_ns,
+		.type = AURORA_DATA_SM_AUDIT,
+		.flags = DP_FLAG_SM_STATE,
+		.sm_state = entry->to,
+	};
+
+	dp.sm_audit = *entry;
+	dp.sm_audit.seq = (uint32_t)atomic_inc(&sm_audit_seq);
+
+	/* Datapoints captured from here on belong to the new state. */
+	atomic_set(&sm_state_now, entry->to);
+
+	/* Full means no log has been live for a while: make room by dropping
+	 * the oldest.  The seq gap tells the reader.
+	 */
+	while (k_msgq_put(&sm_audit_msgq, &dp, K_NO_WAIT) != 0) {
+		struct datapoint oldest;
+
+		(void)k_msgq_get(&sm_audit_msgq, &oldest, K_NO_WAIT);
+	}
+}
+
 void log_enqueue(const struct datapoint *dp)
 {
+	struct datapoint stamped = *dp;
+
+	if (!(stamped.flags & DP_FLAG_SM_STATE)) {
+		atomic_val_t state = atomic_get(&sm_state_now);
+
+		if (state != DL_SM_STATE_NONE) {
+			stamped.flags |= DP_FLAG_SM_STATE;
+			stamped.sm_state = (uint8_t)state;
+		}
+	}
+
 	/* Drop on overflow rather than stall the SM thread. */
-	(void)k_msgq_put(&log_msgq, dp, K_NO_WAIT);
+	(void)k_msgq_put(&log_msgq, &stamped, K_NO_WAIT);
+}
+
+/* Move the waiting audit entries into the live log.  An entry leaves the
+ * queue only once the logger still runs after writing it, so one that meets
+ * a closing log stays for the next one rather than vanishing.
+ */
+static void sm_audit_drain(struct data_logger *logger)
+{
+	struct datapoint dp;
+
+	while (k_msgq_peek(&sm_audit_msgq, &dp) == 0) {
+		if (data_logger_write(logger, &dp) != 0 ||
+		    atomic_get(&logger->state.running) == 0) {
+			return;
+		}
+		(void)k_msgq_get(&sm_audit_msgq, &dp, K_NO_WAIT);
+	}
 }
 
 struct data_logger sm_logger;
@@ -749,8 +851,15 @@ void logger_task(void *, void *, void *)
 			wait_ms = 0;
 		}
 
-		if (k_msgq_get(&log_msgq, &dp, K_MSEC(wait_ms)) == 0) {
-			if (atomic_get(&sm_logger_live)) {
+		int got = k_msgq_get(&log_msgq, &dp, K_MSEC(wait_ms));
+
+		if (atomic_get(&sm_logger_live)) {
+			/* Audit entries first: any still waiting predate the
+			 * datapoint, and this is also how the ones from before
+			 * the log opened get into it.
+			 */
+			sm_audit_drain(&sm_logger);
+			if (got == 0) {
 				data_logger_log(&dp);
 			}
 		}
