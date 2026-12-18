@@ -20,6 +20,7 @@ binlog
 flight_log_gui
 gen_flight_replay
 influx_to_csv
+log_dictionary
 pad_link_central_example
 plot_flight_data
 rec_zephyr
@@ -38,6 +39,7 @@ sync_defconfig
 | [`flight_log_gui.py`](flight_log_gui.md) | Desktop viewer for recorded flights — open a `.bin`, a `DATA` directory or a whole SD card and browse the graphs. |
 | [`gen_flight_replay.py`](gen_flight_replay.md) | Convert a recorded `flights.csv` into a generated C source file consumed by the replay sample source in `lib/sensor`. |
 | [`influx_to_csv.py`](influx_to_csv.md) | Convert InfluxDB line protocol telemetry to CSV, with one sensor snapshot per row. |
+| [`log_parser.py`](log_dictionary.md) (Zephyr) | Decode the binary dictionary logs that the boards with MCUmgr (micrometer, core65, native_sim) write, using the `log_dictionary.json` of the matching build. |
 | [`pad_link_central_example.py`](pad_link_central_example.md) | Reference BLE central for the pad-link library — scans, connects, and prints SM state and computed kinematics from a rocket. |
 | [`plot_flight_data.py`](plot_flight_data.md) | Plot recorded or simulated flight data — standalone CLI for telemetry logs, importable plotting module for `sim_flight_kalman`. |
 | [`rec_zephyr.py`](rec_zephyr.md) | MicroPython ground-station receiver for HC-12 telemetry — runs on a Raspberry Pi Pico and prints decoded state-machine frames to the REPL. |
