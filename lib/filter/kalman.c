@@ -20,8 +20,8 @@
 
 #if defined(CONFIG_DATA_LOGGER)
 #include <aurora/lib/data_logger.h>
-#define KF_LOG_FREQUENCY 10  /* frequency, which is used to log filter updates */
-#endif /* CONFIG_DATA_LOGGER_BIN */
+#define KF_LOG_DECIMATION 10  /* frequency, which is used to log filter updates */
+#endif /* CONFIG_DATA_LOGGER */
 
 LOG_MODULE_REGISTER(kalman, CONFIG_AURORA_FILTER_LOG_LEVEL);
 
@@ -125,19 +125,30 @@ int filter_predict(struct filter *filter, int64_t dt, double a_vert)
 }
 
 #if defined(CONFIG_DATA_LOGGER)
-static void log_filter(struct filter *filter, double y) {
-	struct datapoint dp = {
+static void log_filter(struct filter *filter, double y, double S, bool accepted)
+{
+	struct datapoint dp_diag = {
 		.timestamp_ns = k_ticks_to_ns_floor64(k_uptime_ticks()),
 		.type = AURORA_DATA_KF_DIAG,
+		.channel_count = 2
+	};
+	sensor_value_from_double(&dp_diag.channels[0], filter->covariance[0][0]);
+	sensor_value_from_double(&dp_diag.channels[1], filter->covariance[1][1]);
+	log_enqueue(&dp_diag);
+
+	struct datapoint dp_inno = {
+		.timestamp_ns = k_ticks_to_ns_floor64(k_uptime_ticks()),
+		.type = AURORA_DATA_KF_INNO,
 		.channel_count = 3
 	};
-	sensor_value_from_double(&dp.channels[0], y);
-	sensor_value_from_double(&dp.channels[1], filter->covariance[0][0]);
-	sensor_value_from_double(&dp.channels[2], filter->covariance[1][1]);
+	sensor_value_from_double(&dp_inno.channels[0], y);
+	sensor_value_from_double(&dp_inno.channels[1], S);
+	dp_inno.channels[2].val1 = accepted;
+	dp_inno.channels[2].val2 = 0;
+	log_enqueue(&dp_inno);
 
-	log_enqueue(&dp);
 }
-#endif /* CONFIG_DATA_LOGGER_BIN */
+#endif /* CONFIG_DATA_LOGGER*/
 
 /* filter_update – see filter.h */
 int filter_update(struct filter *filter, double z)
@@ -168,8 +179,16 @@ int filter_update(struct filter *filter, double z)
 	if (filter->updates_since_init > FILTER_NIS_WARMUP &&
 	    filter->covariance[0][0] <= filter->noise_m &&
 	    (y * y) > FILTER_NIS_GATE * S) {
+#if defined(CONFIG_DATA_LOGGER)
+		log_filter(filter, y, S, 0);
+#endif /* CONFIG_DATA_LOGGER */
 		return 1;
 	}
+
+#if defined(CONFIG_DATA_LOGGER)
+	if ((filter->updates_since_init % KF_LOG_DECIMATION) == 0)
+		log_filter(filter, y, S, 1);
+#endif /* CONFIG_DATA_LOGGER */
 
 	/* Kalman gain */
 	const double K0 = filter->covariance[0][0] / S;
@@ -189,11 +208,6 @@ int filter_update(struct filter *filter, double z)
 	filter->covariance[0][1] = P01 - K0 * P01;
 	filter->covariance[1][0] = P10 - K1 * P00;
 	filter->covariance[1][1] = P11 - K1 * P01;
-
-#if defined(CONFIG_DATA_LOGGER)
-	if ((filter->updates_since_init % KF_LOG_FREQUENCY) == 0)
-		log_filter(filter, y);
-#endif /* CONFIG_DATA_LOGGER_BIN */
 
 	return 0;
 }
