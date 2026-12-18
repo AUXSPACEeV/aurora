@@ -49,7 +49,11 @@ valid flight log of its own.
   a binary search over those headers, which takes a few requests however
   long the file is, and download only those frames.
 - **Tails.** `--tail SIZE` downloads the end of any file, for the text
-  logs of the file log backend, which can grow to 100 MB.
+  logs of the file log backend, which can grow to 100 MB. It does not work
+  for dictionary logs (`CONFIG_LOG_BACKEND_FS_OUTPUT_DICTIONARY`, the
+  default on every board with MCUmgr): the tail starts in the middle of a record and
+  decodes to nothing. Download those whole and decode them as described
+  in [Decoding dictionary logs](log_dictionary.md).
 
 Times are uptimes in the log's own clock, as `info` shows them. A flight
 log appends across watchdog and fatal-error resets, so the clock can run
