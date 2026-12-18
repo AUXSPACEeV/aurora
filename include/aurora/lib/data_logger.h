@@ -55,7 +55,7 @@ enum aurora_data {
 /** @ref datapoint::sm_state holds no state. */
 #define DL_SM_STATE_NONE 0xFFU
 
-/** @ref datapoint::flags: @c sm_state is valid. */
+/** Bit in @ref datapoint::flags that marks @c sm_state as valid. */
 #define DP_FLAG_SM_STATE 0x01U
 
 /** Kind of a state machine audit entry (@ref dl_sm_audit::kind). */
@@ -659,6 +659,8 @@ void converter_task(void *, void *, void *);
  * Stamps it with the current state machine state (see
  * @ref data_logger_sm_audit) unless it already carries one.  Drops it if
  * the queue is full rather than block the caller.
+ *
+ * @ingroup lib_data_logger
  */
 void log_enqueue(const struct datapoint *dp);
 void logger_task(void *, void *, void *);
