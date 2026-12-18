@@ -78,6 +78,11 @@ static const struct csv_column csv_columns[] = {
 	{ AURORA_DATA_SM_POSE,       1, "sm_pose_altitude" },
 	{ AURORA_DATA_SM_POSE,       0, "sm_pose_orientation" },
 	{ AURORA_DATA_VBAT,          0, "vbat_voltage" },
+	{ AURORA_DATA_KF_DIAG,       0, "kf_p00" },
+	{ AURORA_DATA_KF_DIAG,       1, "kf_p11" },
+	{ AURORA_DATA_KF_INNO,       0, "kf_inno_y"},
+	{ AURORA_DATA_KF_INNO,       1, "kf_inno_S"},
+	{ AURORA_DATA_KF_INNO,       2, "kf_accepted"},
 };
 
 #define CSV_COLUMN_COUNT ARRAY_SIZE(csv_columns)
