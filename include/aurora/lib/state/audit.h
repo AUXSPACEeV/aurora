@@ -51,7 +51,9 @@
 	  "orientation, altitude and timing threshold reached")               \
 	X(SM_EV_BOOST_CONDITIONS,    "orientation and altitude threshold reached") \
 	X(SM_EV_APOGEE_TIMEOUT,      "apogee timeout expired")                \
-	X(SM_EV_REDUNDANT_TIMEOUT,   "redundant timeout expired")
+	X(SM_EV_REDUNDANT_TIMEOUT,   "redundant timeout expired")           \
+	X(SM_EV_ARM_REFUSED_IMAGE,   "arm refused: firmware update not finished") \
+	X(SM_EV_WDT_REFUSED_IMAGE,   "recovery refused: firmware update not finished")
 
 /** @cond INTERNAL_HIDDEN */
 #define SM_EVENT_ENUM(id, text) id,

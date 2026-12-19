@@ -15,3 +15,10 @@ tests:
     extra_configs:
       - CONFIG_AURORA_STATE_MACHINE_ARM_POWER=y
     extra_args: EXTRA_CFLAGS=-DTEST_POWER_ON_RESET
+  aurora.lib.state_retain.image:
+    extra_configs:
+      - CONFIG_AURORA_STATE_MACHINE_ARM_POWER=y
+      - CONFIG_FLASH=y
+      - CONFIG_FLASH_MAP=y
+      - CONFIG_STREAM_FLASH=y
+      - CONFIG_IMG_MANAGER=y

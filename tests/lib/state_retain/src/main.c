@@ -19,6 +19,12 @@
 #include <aurora/lib/state/retain.h>
 #include <aurora/lib/state/state.h>
 
+#if defined(CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE)
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/storage/flash_map.h>
+#include <aurora/lib/state/image.h>
+#endif /* CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE */
+
 #define RBF_PIN 5
 
 static const struct sm_thresholds cfg = {
@@ -238,4 +244,57 @@ ZTEST(state_retain, test_installed_pin_prevents_restoring)
 }
 
 #endif /* CONFIG_AURORA_STATE_MACHINE_RBF */
+
+#if defined(CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE)
+
+static void erase_slot1(void)
+{
+	const struct flash_area *fa;
+
+	zassert_ok(flash_area_open(PARTITION_ID(slot1_partition), &fa));
+	zassert_ok(flash_area_erase(fa, 0, fa->fa_size));
+	flash_area_close(fa);
+}
+
+/**
+ * Restoring ARMED is an arming too: with a swap pending since the vehicle
+ * armed, the next watchdog reset would swap firmware, so it must stay in
+ * IDLE.  The flight lock keeps image commands away from an armed vehicle, so
+ * the image is marked behind the state machine's back here.
+ */
+ZTEST(state_retain, test_pending_image_prevents_restoring)
+{
+	struct sm_inputs in;
+
+	erase_slot1();
+	zassert_equal(sm_image_refresh(), SM_IMAGE_CONFIRMED);
+
+	arm(&in);
+	zassert_ok(boot_request_upgrade(BOOT_UPGRADE_TEST));
+	reset_board();
+
+	expect_not_restored("swap pending");
+	expect_record_discarded("swap pending");
+	zassert_equal(sm_image_status(), SM_IMAGE_PENDING);
+
+	erase_slot1();
+	(void)sm_image_refresh();
+}
+
+/** The same image, still confirmed: recovered as before. */
+ZTEST(state_retain, test_confirmed_image_is_restored)
+{
+	struct sm_inputs in;
+
+	erase_slot1();
+
+	arm(&in);
+	reset_board();
+
+	zassert_equal(sm_image_status(), SM_IMAGE_CONFIRMED);
+	zassert_equal(sm_get_state(), SM_ARMED);
+	zassert_true(sm_retain_recovered());
+}
+
+#endif /* CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE */
 #endif /* TEST_POWER_ON_RESET */

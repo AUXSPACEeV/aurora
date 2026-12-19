@@ -125,6 +125,54 @@ int sm_rbf_resync(void);
 #endif /* CONFIG_AURORA_STATE_MACHINE_RBF */
 
 /*-----------------------------------------------------------
+ * Firmware image arm gate (defined by state_image.c)
+ *----------------------------------------------------------*/
+
+#if defined(CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE)
+/**
+ * @brief Reset the gate and read the boot status.  Called from @ref sm_init.
+ */
+void sm_image_init(void);
+
+/**
+ * @brief Whether the firmware image lets the machine arm right now.
+ *
+ * Reads only the cache.  Logs and records @c SM_EV_ARM_REFUSED_IMAGE once
+ * per refusal reason, not on every update.
+ *
+ * @retval true if the running image is confirmed, no swap is pending and no
+ *         image management write is in progress.
+ */
+bool sm_image_arm_permitted(void);
+
+/**
+ * @brief Transition to @p to (ARMED) unless the gate closed meanwhile.
+ *
+ * Re-checks the gate under the lock that @ref sm_image_hold takes, so an
+ * image command can never mark an image for the next boot while the
+ * machine is arming.
+ *
+ * @retval true if the transition was made.
+ */
+bool sm_image_transition(enum sm_state to);
+#else
+static inline void sm_image_init(void)
+{
+}
+
+static inline bool sm_image_arm_permitted(void)
+{
+	return true;
+}
+
+static inline bool sm_image_transition(enum sm_state to)
+{
+	sm_transition(to);
+	return true;
+}
+#endif /* CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE */
+
+/*-----------------------------------------------------------
  * Backend -> common core (defined by the selected backend)
  *----------------------------------------------------------*/
 
