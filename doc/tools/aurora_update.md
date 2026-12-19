@@ -31,14 +31,17 @@ python3 tools/aurora_update.py -p $PORT reset --wait
 # After your checks: keep it.  Or reset without confirming to go back.
 python3 tools/aurora_update.py -p $PORT confirm
 
-# Later: go back to the image in the other slot (trial boot again)
-python3 tools/aurora_update.py -p $PORT revert --reset --wait
+# Later: going back to an older version is a new update with its image file
+python3 tools/aurora_update.py -p $PORT upload --test --reset --wait old/zephyr.signed.bin
 python3 tools/aurora_update.py -p $PORT confirm
 ```
 
 `upload --test --reset --wait` does the first three steps in one go.
 Pick the port from `/dev/serial/by-id`: `/dev/ttyACM0` is not necessarily
 the flight computer.
+
+Do not flash over USB during a trial boot: MCUboot would swap the old
+image back over the flashed one. Confirm or reset first.
 
 Upload the `zephyr.signed.bin` of a sysbuild build (`west build --sysbuild`).
 `zephyr.bin` has no MCUboot header and is refused before anything is sent.
@@ -49,11 +52,11 @@ Upload the `zephyr.signed.bin` of a sysbuild build (`west build --sysbuild`).
 |---|---|
 | `info FILE` | Version, target board and hash of an image file. The board is named from its protected `UUID_VID`/`UUID_CID` TLVs. |
 | `status` | `state` and `image` from the aurora group, the image list and the slot sizes. |
-| `upload FILE` | Uploads into slot 1 and checks that the device lists the image. Prints time and throughput. Uploading again over a pending image cancels it. |
+| `upload FILE` | Uploads into slot 1 and checks that the device lists the image. Prints time and throughput. Uploading again over a pending image cancels it. `--chunk` sets the image bytes per request (128 by default); a request the device does not answer is resent at half the size. |
 | `test [HASH]` | Marks the image in slot 1 (or `HASH`) for one trial boot. The board refuses images for another board or without a board ID. |
 | `reset [--wait]` | `os reset`. A pending image is swapped in while MCUboot starts. `--wait` reconnects and shows `status` (`--timeout`, 90 s by default). |
 | `confirm` | Keeps the running image after a trial boot. Refuses while a swap is pending. |
-| `revert` | Goes back to the image in slot 1: marks it for test, or, during a trial boot, just resets. |
+| `revert` | During a trial boot, resets without confirming, so MCUboot swaps the old image back. Otherwise it tests the image uploaded into slot 1, like `test`. After a confirm, the old image is no longer available: upload it again. |
 | `erase` | Erases slot 1, which also cancels a pending test. |
 
 ## Errors

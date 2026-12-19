@@ -8,12 +8,13 @@
     aurora_update.py -p PORT test            # boot the uploaded image once
     aurora_update.py -p PORT reset --wait    # swap and come back
     aurora_update.py -p PORT confirm         # keep the running image
-    aurora_update.py -p PORT revert --reset  # back to the image in the other slot
+    aurora_update.py -p PORT revert --reset  # end a trial boot, back to the old image
     aurora_update.py info FILE               # what an image file holds, offline
 
 An update takes three steps the device never does on its own: test marks
 the uploaded image for one trial boot, a reset swaps it in, and confirm
 keeps it.  Reset without confirming and MCUboot swaps the old image back.
+After a confirm there is nothing to go back to: upload the old image again.
 Until the running image is confirmed and nothing is pending, the vehicle
 refuses to arm.
 
@@ -42,8 +43,11 @@ OS_ID_RESET = 5
 AURORA_ID_STATE = 0
 
 #: Image data per upload request.  The whole request has to fit
-#: CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE (1536 B on the boards).
-DEFAULT_CHUNK = 1024
+#: CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE (1536 B on the boards), but the
+#: shell takes a request in 127 B lines through a 256 B receive ring: on
+#: micrometer@2, requests of 256 B and more are dropped now and then while
+#: the sensors run, 128 B never were (7 KiB/s).
+DEFAULT_CHUNK = 128
 MIN_CHUNK = 64
 
 #: Board IDs, as lib/mgmt/image.c checks them (boards/auxspace/*/Kconfig.defconfig).
@@ -283,7 +287,10 @@ def cmd_revert(smp, args):
         return cmd_reset(smp, args) if args.reset else 0
     img = other_image(smp)
     if img is None:
-        print("error: the other slot holds no image to go back to", file=sys.stderr)
+        # Swap-using-offset leaves the old image one sector early in slot 1,
+        # where neither img_mgmt nor MCUboot take it as an update.
+        print("error: no image to go back to; after a confirm, upload the old "
+              "image again and test it", file=sys.stderr)
         return 1
     print(f"going back to {img.get('version')} in slot {img.get('slot')}")
     return mark_test(smp, bytes(img["hash"]), args)
@@ -366,7 +373,8 @@ def main():
     p.add_argument("--reset", action="store_true", help="reset afterwards")
     p.add_argument("--wait", action="store_true", help="with --reset: wait for the device")
 
-    p = sub.add_parser("revert", help="go back to the image in the other slot (test it)")
+    p = sub.add_parser("revert", help="end a trial boot (reset without confirming), "
+                       "or test the image uploaded into the other slot")
     p.add_argument("--reset", action="store_true", help="reset afterwards")
     p.add_argument("--wait", action="store_true", help="with --reset: wait for the device")
 
