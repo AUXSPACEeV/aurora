@@ -67,8 +67,10 @@ the `CONFIG_AURORA_STATE_MACHINE_ARM_SOURCE` choice:
 In every mode, the machine only goes from `IDLE` to `ARMED` once:
 
 - the arming condition of the active mode is met,
-- the flight log is online and not busy with a conversion, and
-- the attitude calibration has finished.
+- the flight log is online and not busy with a conversion,
+- the attitude calibration has finished, and
+- on boards with MCUboot, the running firmware is confirmed and no update is
+  pending (see {ref}`Firmware updates <state-image-gate>`).
 
 If the log is offline, the machine goes to `ERROR` instead. The two
 orientation thresholds are only used in tilt mode.
@@ -105,6 +107,44 @@ sm_update(&inputs);
 
 As a result, only RBF mode can leave `LANDED` or a held `ERROR` by disarming.
 In the other modes, the board has to be power-cycled.
+
+(state-image-gate)=
+### Firmware updates
+
+On a board with MCUboot, a firmware update over SMP (see {ref}`mgmt-image`)
+changes the image at the next reset. Two situations would make that reset
+dangerous on the pad or in the air:
+
+- **An update is pending**: a new image is marked for test or permanent use,
+  and the next reset, a watchdog reset for example, swaps it in.
+- **The running image is unconfirmed**: it is on its trial boot, and the
+  next reset makes MCUboot swap the old image back.
+
+The machine therefore refuses `IDLE` → `ARMED` while either holds, or while
+the image status cannot be read from flash. It stays in `IDLE`, not
+`ERROR`: confirming the image (or erasing the pending one) is enough to arm.
+The refusal is logged once per reason and recorded as the audit event
+`arm refused: firmware update not finished`.
+
+Details:
+
+- **Only this step is gated.** `sm_get_armed()` and `sm_inputs.armed` are
+  untouched, and nothing changes from `ARMED` on: a vehicle that is armed or
+  in flight never looks at the image status.
+- **No flash reads in the loop.** The status is read at boot and after
+  every SMP image command, and kept in RAM.
+- **No race with SMP.** An image write holds the gate from before the
+  flight lock checks the state until the command is done, so an upload
+  cannot slip in while the vehicle arms, and the vehicle cannot arm on a
+  status that a running command is about to change.
+- **Boards flashed over USB arm as before.** `west flash` leaves the boot
+  trailer blank, which MCUboot treats as confirmed.
+- **Without MCUboot** (`CONFIG_MCUBOOT_BOOTUTIL_LIB` off), the gate is not
+  built (`CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE`).
+
+The `state` command of the {ref}`aurora SMP group <mgmt>` reports the status
+as `image`: `confirmed`, `unconfirmed`, `pending` or `unknown`. Only
+`confirmed` lets the vehicle arm.
 
 (rbf)=
 ## Remove Before Flight
@@ -281,7 +321,9 @@ All of the following must hold, or the machine starts in `IDLE`:
 - it was written by the same state-machine backend (`sm_type`), so swapping
   implementations cannot resurrect a state ID that now means something else,
 - **the vehicle was still on the pad** and not in `IDLE`, which leaves only
-  `ARMED`, and
+  `ARMED`,
+- the firmware image is confirmed and no update is pending (see
+  {ref}`Firmware updates <state-image-gate>`), and
 - in RBF mode, the {ref}`RBF interlock <rbf>` reads *removed* when re-sampled.
 
 A power-up, a reset button or a debugger attach therefore always lands in
@@ -333,6 +375,9 @@ A refusal leaves one of these events instead:
 - `recovery refused: not on the pad`: the reset happened after `BOOST` was
   detected, or in `LANDED`.
 - `recovery refused: interlock safe`: the RBF input reads safe.
+- `recovery refused: firmware update not finished`: the reset booted an
+  unconfirmed image or left an update pending, the same condition that
+  {ref}`refuses arming <state-image-gate>`.
 
 If you see the resume followed by an `ARMED -> IDLE` transition with **no event between
 them**, that is the disarm check in the backend, not the orientation gate —

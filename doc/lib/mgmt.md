@@ -16,11 +16,12 @@ support it yet. Two parts live in `lib/mgmt`:
 | Flight lock | always on with MCUmgr and the state machine | Refuses every SMP write unless the vehicle is on the ground and safe. |
 | aurora group | `CONFIG_AURORA_MGMT` | State machine status, the flight thresholds and a sensor snapshot (`CONFIG_AURORA_MGMT_SENSORS`). |
 | Log files | `CONFIG_AURORA_MGMT_FILES` | Read-only download of the log directories, through MCUmgr's file group. |
+| Image guard | `CONFIG_AURORA_MGMT_IMAGE`, on with `CONFIG_MCUMGR_GRP_IMG` | Firmware update: board ID check and arm gate around MCUmgr's image group, see {ref}`mgmt-image`. |
 
 ## Flight Lock
 
-MCUmgr groups can reset the board (`os reset`), and later ones will replace
-the firmware or write files.
+MCUmgr groups can reset the board (`os reset`) and replace the firmware
+(the image group).
 None of that may reach a vehicle that is armed or in the air.
 One hook sees every SMP request before its handler runs. It refuses every
 **write**, in any group, with `MGMT_ERR_EBADSTATE` (rc 6) unless the
@@ -49,7 +50,7 @@ leaves to applications). Payloads are CBOR maps, SMP version 2.
 
 | ID | Command | Op | Request | Response |
 |----|---------|----|---------|----------|
-| 0 | `state` | read | - | `state` (name), `state_id`, `type`, `in_flight`, `writable` |
+| 0 | `state` | read | - | `state` (name), `state_id`, `type`, `in_flight`, `writable`, `image` |
 | 1 | `thresholds` | read | - | `values`: `{NAME: int, ...}`, the running set |
 | 1 | `thresholds` | write | `values`: `{NAME: int}`, `defaults`: bool, `save`: bool | `values`, `saved` |
 | 2 | `threshold_info` | read | - | `fields`: list of `{name, unit, desc, min, max, default}` |
@@ -57,7 +58,10 @@ leaves to applications). Payloads are CBOR maps, SMP version 2.
 | 4 | `files` | read | `dir`, `start` | without `dir`: `dirs`; with it: `files`: list of `{name, size}`, `next` |
 
 `writable` in the `state` response tells a tool whether the flight lock
-currently lets writes through.
+currently lets writes through. `image` is only present on boards with
+MCUboot: `confirmed`, `unconfirmed` (trial boot), `pending` (a swap happens
+at the next reset) or `unknown` (the boot trailer could not be read). The
+vehicle only arms on `confirmed`; see {ref}`mgmt-image`.
 
 ### Writing Thresholds
 
@@ -178,6 +182,99 @@ the field under `field`:
 | 2 | `FIELD_UNKNOWN` | No threshold has this name. |
 | 3 | `FIELD_RANGE` | Value outside the field's `min`/`max`. |
 | 4 | `STORE_FAILED` | Applied, but writing the store failed. |
+| 5 | `IMAGE_WRONG_BOARD` | Image `test`: the uploaded image carries another board's ID. |
+| 6 | `IMAGE_NO_BOARD_ID` | Image `test`: the uploaded image carries no board ID, or only half of one. |
+
+Image group requests also return MCUmgr's own image errors as
+`err: {group: 1, rc}` (`enum img_mgmt_err_code_t`);
+[`aurora_update.py`](/tools/aurora_update.md) prints them in words.
+
+(mgmt-image)=
+## Firmware Update
+
+core65 and micrometer enable MCUmgr's image group (`CONFIG_MCUMGR_GRP_IMG`)
+on top of MCUboot, whose two slots of 1344 KiB each hold the running image
+(slot 0) and the uploaded one (slot 1). An update has three steps, and the
+firmware never does any of them by itself:
+
+1. **Upload** into slot 1 (`image upload`). Erasing is done along the way
+   (`CONFIG_IMG_ERASE_PROGRESSIVELY`), so the upload starts at once.
+2. **Test** (`image state` write with `confirm: false`): the image is
+   marked for one trial boot, and the next reset swaps it in.
+3. **Confirm** (`image state` write with `confirm: true`, no hash) after
+   the trial boot, once the ground tool's own checks have passed. A reset
+   without confirming makes MCUboot swap the old image back.
+
+Going back to the previous image after confirming works the same way: it
+is still in slot 1, so testing it, resetting and confirming swaps it back.
+Confirming slot 1 directly, without a trial boot, is turned off
+(`CONFIG_MCUMGR_GRP_IMG_ALLOW_CONFIRM_NON_ACTIVE_SLOT=n`, which swap-using-
+offset otherwise enables), and so is MCUboot's own shell; both are checked
+at build time in `lib/mgmt/image.c`.
+
+[`aurora_update.py`](/tools/aurora_update.md) does every step from the
+command line.
+
+### Flight lock and arming
+
+Upload, test, confirm and erase are writes, so the {ref}`flight lock
+<mgmt>` refuses them unless the vehicle is on the ground. Reading the image
+list and the slot info is always allowed.
+
+The state machine in turn refuses to arm while an update is pending or the
+running image is unconfirmed (see {ref}`state-image-gate`). Every image
+write holds that arm gate from before the flight lock checks the state until
+the command is done, and then rereads the image status. An upload therefore
+cannot run while the vehicle arms, and the `image` field of `state` is
+current as soon as a command has returned.
+
+### Board ID
+
+An image built for another board must never boot: a micrometer@1 image on a
+micrometer@2 would talk to the wrong barometer. Every image carries the
+board's ID as two protected TLVs that imgtool adds, `UUID_VID` and
+`UUID_CID` (`CONFIG_MCUBOOT_IMGTOOL_UUID_VID_NAME` and `_CID_NAME`, set in
+the board's `Kconfig.defconfig`):
+
+| Board | CID |
+|-------|-----|
+| core65@1 | `1d0f00dc-7810-5a73-ab45-0e6f5b75b48e` |
+| micrometer@1 | `4f3c44e2-dae6-516c-9fb9-c8418d8fc96e` |
+| micrometer@2 | `a32aca7f-7432-59c2-b3ba-6a2777993546` |
+
+The vendor ID is `2902aa7a-ee7c-5704-af37-4be41f6f500d`, uuid5 of
+`auxspace.de`; each CID is uuid5 of the board name under it. A new board or
+a revision that cannot run another's image needs its own CID.
+
+Before `test` marks slot 1, the firmware reads the image's protected TLVs
+and compares both IDs with its own (`CONFIG_AURORA_MGMT_IMAGE_VID`/`_CID`,
+which default to the values above). A different ID fails with err 5, a
+missing one with err 6, and the image stays unmarked. MCUboot itself does not
+check the IDs (`CONFIG_MCUBOOT_UUID_CID` stays off), so this check is the
+only one, and `test` is the only way to mark an image here: confirming slot 1
+directly is disabled, as above.
+
+The check is skipped in one state: right after a trial swap, where slot 1
+holds the old image and img_mgmt refuses everything except confirming the
+running image. An image from before board IDs existed has none, so it cannot
+be tested any more; flash it over USB instead.
+
+### Reboot
+
+`os reset` gives the application a chance to clean up
+(`CONFIG_MCUMGR_GRP_OS_RESET_HOOK`). After landing, the flight log is still
+open for the post-landing window; the hook closes it, then drains the text
+log to the card, for at most `CONFIG_SENSOR_BOARD_RESET_FLUSH_MS` (1.5 s)
+together. A card that hangs delays the reset by that much and no more. The
+hook never refuses a reset.
+
+### Corner case: a padded image
+
+An image flashed with `imgtool --pad` (boot magic written, nothing else)
+counts as unconfirmed for the arm gate, which asks MCUboot's
+`boot_is_img_confirmed()`, but as confirmed for img_mgmt, so `confirm` does
+nothing and the vehicle cannot arm. Test and confirm a new image, or flash
+over USB. `west flash` does not produce such images.
 
 ## Console Channels
 
@@ -219,3 +316,10 @@ per second. A new board that enables MCUmgr needs the same setting.
 dummy transport on `qemu_x86`, including the flight lock against
 `os reset` and the sensor snapshot, fed by publishing on the sensor
 channels.
+
+The image tests upload real images (header, protected TLVs, hash TLV)
+through img_mgmt into the simulated flash slots of `qemu_x86`, and check
+the board ID, the `image` field, arming, and the flight lock in `ARMED`,
+`BOOST` and `APOGEE`. MCUboot itself does not run there: the trailer of a
+trial boot is written directly, so the swap and the revert after a reset
+need hardware.

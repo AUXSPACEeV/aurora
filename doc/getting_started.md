@@ -203,6 +203,22 @@ esptool --chip esp32s3 -p /dev/ttyACM0 -b 921600 write-flash \
 See {doc}`AUX-Core </boards/auxspace/AUX-Core/esp32s3/doc/core65>` for more
 information about the board.
 
+### Firmware update over SMP (AUX-Core, µMeter)
+
+A board that already runs AURORA can be updated without download mode,
+through the shell port and MCUboot. Only the application is replaced, not
+MCUboot:
+
+```shell
+python3 tools/aurora_update.py -p /dev/serial/by-id/... upload \
+  build/sensor_board/zephyr/zephyr.signed.bin --test --reset --wait
+python3 tools/aurora_update.py -p /dev/serial/by-id/... confirm
+```
+
+The new image runs on trial and the board refuses to arm until it is
+confirmed. See [`aurora_update.py`](tools/aurora_update.md) and
+{ref}`Firmware Update <mgmt-image>`.
+
 ### USB (sensor_board_v2)
 
 For the RP2040, use `picotool` as described in
