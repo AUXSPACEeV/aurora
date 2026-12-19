@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# Board ID in every MCUboot image (imgtool --vid / --cid).  A board refuses
+# to test an uploaded image whose ID differs from its own (lib/mgmt/image.c).
+# Raw UUIDs, so the firmware can compare them without computing UUIDv5:
+#   VID = uuid5(NAMESPACE_DNS, "auxspace.de")
+#   CID = uuid5(VID, "<board>@<revision>")
+# A revision that cannot run the other revisions' images gets its own CID.
+
+if BOARD_CORE65_ESP32S3_PROCPU && BOOTLOADER_MCUBOOT
+
+config MCUBOOT_IMGTOOL_UUID_VID
+	default y
+
+config MCUBOOT_IMGTOOL_UUID_VID_NAME
+	default "2902aa7a-ee7c-5704-af37-4be41f6f500d"
+
+config MCUBOOT_IMGTOOL_UUID_CID
+	default y
+
+# uuid5(VID, "core65@1")
+config MCUBOOT_IMGTOOL_UUID_CID_NAME
+	default "1d0f00dc-7810-5a73-ab45-0e6f5b75b48e" if BOARD_REVISION = "1"
+
+endif # BOARD_CORE65_ESP32S3_PROCPU && BOOTLOADER_MCUBOOT
