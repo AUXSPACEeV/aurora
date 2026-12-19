@@ -8,6 +8,14 @@
  */
 
 / {
+	/* The image arm gate reads the running image's boot trailer from the
+	 * code partition.  Nothing runs from it on qemu_x86; it only places
+	 * the trailer on the board's sim flash.
+	 */
+	chosen {
+		zephyr,code-partition = &slot0_partition;
+	};
+
 	ramdisk0 {
 		compatible = "zephyr,ram-disk";
 		disk-name = "RAM";

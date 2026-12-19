@@ -110,6 +110,24 @@ config AURORA_STATE_MACHINE_RETAIN
 	  The record does not survive losing the supply, since RTC RAM goes
 	  with it.
 
+config AURORA_STATE_MACHINE_IMAGE_GATE
+	bool "Refuse to arm on an unconfirmed or pending firmware image"
+	default y
+	depends on MCUBOOT_BOOTUTIL_LIB
+	help
+	  Stay in IDLE instead of arming while the running image is on trial
+	  (not confirmed) or another image is marked for the next reset, or
+	  while that status cannot be read.  Either way a watchdog reset of
+	  the armed vehicle would make MCUboot swap firmware on the pad or in
+	  flight.
+
+	  The status is read from flash at sm_init() and after every MCUmgr
+	  image command, never in the flight loop.  An image flashed over
+	  USB has an empty boot trailer and counts as confirmed.
+
+	  Only the step from IDLE to ARMED (and the recovery to ARMED after a
+	  watchdog reset) checks it: from BOOST on nothing changes.
+
 config AURORA_STATE_MACHINE_SHELL
 	bool "State machine shell commands"
 	depends on SHELL

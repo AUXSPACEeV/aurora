@@ -220,6 +220,11 @@ void sm_init(const struct sm_thresholds *cfg,
 	err_reason = SM_ERR_UNKNOWN;
 	sm_event(SM_EV_INITIALIZED);
 
+	/* Boot status of the firmware image, for the arm gate.  Before the
+	 * recovery below, which is an arming as well.
+	 */
+	sm_image_init();
+
 	if (sm_err_hdl != NULL) {
 		err_hdl.cb = sm_err_hdl->cb;
 		err_hdl.args = sm_err_hdl->args;
@@ -230,6 +235,22 @@ void sm_init(const struct sm_thresholds *cfg,
 		enum sm_state resumed;
 
 		if (sm_retain_restore(&resumed) == 0) {
+			/* Restoring ARMED skips the IDLE to ARMED step, so
+			 * it gets the image check of that step here.  The
+			 * vehicle could not have armed on a bad image, so
+			 * this only catches a status changed behind the
+			 * flight lock's back.
+			 */
+			if (!sm_image_arm_permitted()) {
+				LOG_WRN("watchdog reset during %s, but the "
+					"firmware image is not confirmed; "
+					"staying in IDLE",
+					sm_state_str(resumed));
+				sm_event(SM_EV_WDT_REFUSED_IMAGE);
+				sm_retain_invalidate();
+				return;
+			}
+
 #if defined(CONFIG_AURORA_STATE_MACHINE_RBF)
 			if (sm_rbf_resync() != 0 || !sm_rbf_armed()) {
 				LOG_WRN("watchdog reset during %s, but the RBF "

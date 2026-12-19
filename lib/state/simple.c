@@ -205,7 +205,15 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 		n_oi = 0;
 #endif /* CONFIG_AURORA_STATE_MACHINE_ARM_TILT */
 		if (in->armed && arm_elevation_reached(in)) {
-			if (in->log_busy) {
+			if (!sm_image_arm_permitted()) {
+				/* The running image is on trial or another
+				 * one waits for the next reset: a watchdog
+				 * reset while armed would swap firmware on
+				 * the pad or in flight.  Stay in IDLE, not
+				 * ERROR, so the flight lock still lets the
+				 * confirm through.
+				 */
+			} else if (in->log_busy) {
 				if (!log_busy_announced) {
 					sm_event(SM_EV_ARM_DEFERRED_BUSY);
 					log_busy_announced = true;
@@ -227,7 +235,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 				 * just waits for it.
 				 */
 				sm_event(SM_EV_ARM_CALIBRATED);
-				sm_transition(SM_ARMED);
+				(void)sm_image_transition(SM_ARMED);
 			}
 			/* else: arm conditions met, waiting on calibration. */
 		}
