@@ -54,3 +54,14 @@ config SENSOR_BOARD_STATUS_INTERVAL_MS
 	  station hears from a board whose IMU or barometer is down.
 	  Suppressed in flight, where it would compete with SM updates
 	  for airtime. 0 disables it.
+
+config SENSOR_BOARD_RESET_FLUSH_MS
+	int "Time an SMP reset waits for the logs (ms)"
+	depends on MCUMGR_GRP_OS_RESET_HOOK
+	default 1500
+	range 0 2500
+	help
+	  Before "os reset" the open flight log is closed and the text log
+	  drained to the card, for at most this long together.  A card that
+	  hangs delays the reset by this much and no more.  Kept below the
+	  3 s an SMP client waits for the reset response.

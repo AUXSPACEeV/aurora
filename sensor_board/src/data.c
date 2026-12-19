@@ -19,6 +19,10 @@
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/fs/fs.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
+#if defined(CONFIG_MCUMGR_GRP_OS_RESET_HOOK)
+#include <zephyr/mgmt/mcumgr/mgmt/callbacks.h>
+#endif
 #include <aurora/lib/baro.h>
 #include <aurora/lib/data_logger.h>
 #include <aurora/lib/notify.h>
@@ -242,10 +246,12 @@ static void log_begin_flight(void)
 
 static void log_end_flight(void)
 {
-	if (!atomic_get(&sm_logger_live)) {
+	/* Callers run on the state machine task and the system workqueue
+	 * (log_end_work, also scheduled by the reset hook): only one closes.
+	 */
+	if (!atomic_cas(&sm_logger_live, 1, 0)) {
 		return;
 	}
-	atomic_set(&sm_logger_live, 0);
 
 	(void)data_logger_stop(&sm_logger);
 	(void)data_logger_close(&sm_logger);
@@ -257,10 +263,18 @@ static void log_end_flight(void)
  * LANDED so the post-landed pad window gets logged before the logger is
  * closed and conversion kicks in.
  */
+#if defined(CONFIG_MCUMGR_GRP_OS_RESET_HOOK)
+/* Given after every run of log_end_work, for the reset hook to wait on. */
+static K_SEM_DEFINE(log_end_done, 0, 1);
+#endif
+
 static void log_end_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	log_end_flight();
+#if defined(CONFIG_MCUMGR_GRP_OS_RESET_HOOK)
+	k_sem_give(&log_end_done);
+#endif
 }
 static K_WORK_DELAYABLE_DEFINE(log_end_work, log_end_work_handler);
 bool log_flight_log_online(void)
@@ -377,6 +391,71 @@ void log_flight_telemetry(void)
 }
 
 #endif /* CONFIG_DATA_LOGGER_BIN */
+
+#if defined(CONFIG_MCUMGR_GRP_OS_RESET_HOOK)
+/*
+ * "os reset" from SMP: close what is open on the card before the reboot.
+ *
+ * The flight lock only lets the reset through on the pad or after landing.
+ * After landing the flight log stays open for the post-landed pad window
+ * (log_end_work); closing it here keeps those last records.  The close runs
+ * on the workqueue that normally does it and is only waited for: a card that
+ * hangs costs at most CONFIG_SENSOR_BOARD_RESET_FLUSH_MS, then the board
+ * resets anyway.  What is left of the budget goes to the text log, whose FS
+ * backend syncs when the log thread runs out of messages; the reset itself
+ * follows CONFIG_MCUMGR_GRP_OS_RESET_MS after the response.
+ *
+ * Never refuses the reset.
+ */
+static enum mgmt_cb_return reset_hook(uint32_t event, enum mgmt_cb_return prev_status,
+				      int32_t *rc, uint16_t *group, bool *abort_more,
+				      void *data, size_t data_size)
+{
+	int64_t deadline = k_uptime_get() + CONFIG_SENSOR_BOARD_RESET_FLUSH_MS;
+
+	ARG_UNUSED(event);
+	ARG_UNUSED(prev_status);
+	ARG_UNUSED(rc);
+	ARG_UNUSED(group);
+	ARG_UNUSED(abort_more);
+	ARG_UNUSED(data);
+	ARG_UNUSED(data_size);
+
+#if defined(CONFIG_DATA_LOGGER_BIN)
+	if (atomic_get(&sm_logger_live)) {
+		k_sem_reset(&log_end_done);
+		(void)k_work_reschedule(&log_end_work, K_NO_WAIT);
+		if (k_sem_take(&log_end_done, K_MSEC(CONFIG_SENSOR_BOARD_RESET_FLUSH_MS)) != 0) {
+			LOG_ERR("reset: flight log not closed after %d ms, resetting anyway",
+				CONFIG_SENSOR_BOARD_RESET_FLUSH_MS);
+		} else {
+			LOG_INF("reset: flight log closed");
+		}
+	}
+#endif /* CONFIG_DATA_LOGGER_BIN */
+
+#if defined(CONFIG_LOG_MODE_DEFERRED) && defined(CONFIG_LOG_PROCESS_THREAD)
+	while (log_buffered_cnt() > 0 && k_uptime_get() < deadline) {
+		log_thread_trigger();
+		k_msleep(10);
+	}
+#endif
+
+	return MGMT_CB_OK;
+}
+
+static struct mgmt_callback reset_hook_cb = {
+	.callback = reset_hook,
+	.event_id = MGMT_EVT_OP_OS_MGMT_RESET,
+};
+
+static int reset_hook_init(void)
+{
+	mgmt_callback_register(&reset_hook_cb);
+	return 0;
+}
+SYS_INIT(reset_hook_init, APPLICATION, 0);
+#endif /* CONFIG_MCUMGR_GRP_OS_RESET_HOOK */
 
 #if defined(CONFIG_VBAT) && DT_HAS_CHOSEN(auxspace_vbat)
 /* Battery voltage changes slowly; cap the ADC sample rate independently of
