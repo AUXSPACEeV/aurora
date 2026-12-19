@@ -216,7 +216,8 @@ python3 tools/aurora_update.py -p /dev/serial/by-id/... confirm
 ```
 
 The new image runs on trial and the board refuses to arm until it is
-confirmed. See [`aurora_update.py`](tools/aurora_update.md) and
+confirmed. Confirm it or reset before flashing over USB again: during a
+trial boot, MCUboot would swap the old image back over the flashed one. See [`aurora_update.py`](tools/aurora_update.md) and
 {ref}`Firmware Update <mgmt-image>`.
 
 ### USB (sensor_board_v2)

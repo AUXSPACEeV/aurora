@@ -205,8 +205,12 @@ firmware never does any of them by itself:
    the trial boot, once the ground tool's own checks have passed. A reset
    without confirming makes MCUboot swap the old image back.
 
-Going back to the previous image after confirming works the same way: it
-is still in slot 1, so testing it, resetting and confirming swaps it back.
+Going back to the previous image after confirming takes a new upload of
+its image file. With swap-using-offset, the swap leaves the old image one
+sector earlier in slot 1 than an uploaded image starts, and only while a
+revert is pending do img_mgmt and MCUboot look there. Once the new image
+is confirmed, the image list no longer shows slot 1, and testing it is not
+possible.
 Confirming slot 1 directly, without a trial boot, is turned off
 (`CONFIG_MCUMGR_GRP_IMG_ALLOW_CONFIRM_NON_ACTIVE_SLOT=n`, which swap-using-
 offset otherwise enables), and so is MCUboot's own shell; both are checked
@@ -267,6 +271,15 @@ open for the post-landing window; the hook closes it, then drains the text
 log to the card, for at most `CONFIG_SENSOR_BOARD_RESET_FLUSH_MS` (1.5 s)
 together. A card that hangs delays the reset by that much and no more. The
 hook never refuses a reset.
+
+### Flashing over USB during a trial boot
+
+`west flash` only rewrites the image, not MCUboot's state at the end of
+slot 0. During a trial boot that state says "revert at the next boot", so
+MCUboot swaps the previous image back over the one just flashed: the board
+then runs the old firmware, confirmed, with the flashed one in slot 1.
+End the trial boot first, with `confirm` or a reset, then flash. A USB
+flash at any other time boots the flashed image as before.
 
 ### Corner case: a padded image
 
