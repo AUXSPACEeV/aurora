@@ -16,6 +16,7 @@ Pip requirements are installed via `pip install -r tools/requirements.txt`
 :maxdepth: 1
 
 aurora_logs
+aurora_update
 binlog
 flight_log_gui
 gen_flight_replay
@@ -35,6 +36,7 @@ sync_defconfig
 | Script | Purpose |
 |---|---|
 | [`aurora_logs.py`](aurora_logs.md) | List and download the log files over the USB cable (SMP), whole, resumed or as a time window, CRC-checked. |
+| [`aurora_update.py`](aurora_update.md) | Firmware update over the USB cable (SMP): upload, test, confirm, go back; checks the board ID of an image file. |
 | [`binlog.py`](binlog.md) | Decode the data logger's binary flight logs on the host — no on-target CSV/Influx conversion pass needed. |
 | [`flight_log_gui.py`](flight_log_gui.md) | Desktop viewer for recorded flights — open a `.bin`, a `DATA` directory or a whole SD card and browse the graphs. |
 | [`gen_flight_replay.py`](gen_flight_replay.md) | Convert a recorded `flights.csv` into a generated C source file consumed by the replay sample source in `lib/sensor`. |
