@@ -36,6 +36,12 @@
 #include <aurora/lib/state/state.h>
 #include <aurora/lib/vbat.h>
 
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt.h>
+#include <zephyr/storage/flash_map.h>
+#include <bootutil/bootutil_public.h>
+#include <aurora/lib/state/image.h>
+
 #define SMP_HDR_LEN        8
 #define SMP_VERSION_2      1
 #define SMP_WAIT_S         3
@@ -62,6 +68,8 @@ struct rsp {
 	bool saved;
 
 	char state[16];
+	bool has_image;
+	char image[16];
 	bool has_writable;
 	bool writable;
 	bool in_flight;
@@ -334,6 +342,10 @@ static void parse(const struct net_buf *nb, struct rsp *r)
 		} else if (key_is(&key, "state")) {
 			ok = zcbor_tstr_decode(zsd, &s);
 			copy_tstr(r->state, sizeof(r->state), &s);
+		} else if (key_is(&key, "image")) {
+			ok = zcbor_tstr_decode(zsd, &s);
+			copy_tstr(r->image, sizeof(r->image), &s);
+			r->has_image = true;
 		} else if (key_is(&key, "writable")) {
 			ok = zcbor_bool_decode(zsd, &r->writable);
 			r->has_writable = true;
@@ -418,7 +430,8 @@ static void parse(const struct net_buf *nb, struct rsp *r)
 static void smp_xfer(uint8_t op, uint16_t group, uint8_t id,
 		     const uint8_t *payload, size_t len, struct rsp *r)
 {
-	static uint8_t pkt[SMP_HDR_LEN + 256];
+	/* Large enough for an image upload chunk. */
+	static uint8_t pkt[SMP_HDR_LEN + 1024];
 	struct net_buf *nb;
 
 	zassert_true(len <= sizeof(pkt) - SMP_HDR_LEN, "request too long");
@@ -520,9 +533,22 @@ static const struct sm_thresholds start_cfg = {
 	.TO_A = 60000, .TO_M = 2000, .TO_R = 900000,
 };
 
+static void erase_slot(int id)
+{
+	const struct flash_area *fa;
+
+	zassert_ok(flash_area_open(id, &fa));
+	zassert_ok(flash_area_erase(fa, 0, fa->fa_size));
+	flash_area_close(fa);
+}
+
 static void mgmt_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
+
+	/* Both image slots blank: a board flashed over USB. */
+	erase_slot(PARTITION_ID(slot0_partition));
+	erase_slot(PARTITION_ID(slot1_partition));
 
 	zassert_ok(sm_config_erase(), "could not clear the store");
 	sm_init(&start_cfg, NULL);
@@ -1210,4 +1236,407 @@ ZTEST(aurora_mgmt, test_lock_allows_card_reads_after_landing)
 	files_read(DATA_DIR, -1, &r);
 	zassert_false(r.has_rc || r.has_err, "rc %d", r.rc);
 	zassert_true(r.n_files > 0);
+}
+
+/*-----------------------------------------------------------
+ * Firmware update: image group guard rails (lib/mgmt/image.c)
+ *
+ * img_mgmt runs for real on qemu_x86's sim flash: images are uploaded over
+ * SMP into slot1_partition and marked with "image test", and the boot
+ * trailers are MCUboot's own.  Only the swap that MCUboot would do on the
+ * next reset is out of reach; the trailer it leaves behind is written
+ * directly (mark_trial()).
+ *----------------------------------------------------------*/
+
+/* bootutil_priv.h, not exported, but linked in. */
+int boot_write_magic(const struct flash_area *fap);
+int boot_write_copy_done(const struct flash_area *fap);
+
+#define IMG_BODY_LEN    600
+#define IMG_CHUNK       512
+#define TLV_SHA256      0x10
+#define SHA256_LEN      32
+
+/* This test build's own board ID (prj.conf), and another board's. */
+static const char *const own_vid = CONFIG_AURORA_MGMT_IMAGE_VID;
+static const char *const own_cid = CONFIG_AURORA_MGMT_IMAGE_CID;
+static const char *const other_vid = "00000000-1111-2222-3333-444444444444";
+static const char *const other_cid = "a32aca7f-7432-59c2-b3ba-6a2777993546";
+
+static void uuid_bytes(const char *s, uint8_t out[16])
+{
+	size_t n = 0;
+
+	for (; *s != '\0'; s++) {
+		if (*s == '-') {
+			continue;
+		}
+		uint8_t v = (*s <= '9') ? *s - '0' : (*s | 0x20) - 'a' + 10;
+
+		out[n / 2] = (n % 2 == 0) ? (uint8_t)(v << 4) : (out[n / 2] | v);
+		n++;
+	}
+	zassert_equal(n, 32, "bad UUID %s", s);
+}
+
+/**
+ * @brief Build a minimal MCUboot image: header, body, protected TLVs with
+ *        the given IDs (either may be NULL), and the hash TLV img_mgmt
+ *        looks images up by.
+ *
+ * @return Length of the image in @p buf.
+ */
+static size_t build_image(uint8_t *buf, const char *vid, const char *cid,
+			  uint8_t hash[SHA256_LEN])
+{
+	static uint8_t serial;
+	size_t n_ids = (vid != NULL) + (cid != NULL);
+	uint16_t prot = n_ids ? 4 + n_ids * (4 + 16) : 0;
+	size_t off = 32;
+
+	memset(buf, 0, 32);
+	sys_put_le32(0x96f3b83d, &buf[0]); /* ih_magic */
+	sys_put_le16(32, &buf[8]);         /* ih_hdr_size */
+	sys_put_le16(prot, &buf[10]);      /* ih_protect_tlv_size */
+	sys_put_le32(IMG_BODY_LEN, &buf[12]);
+	buf[20] = 1;                       /* ih_ver.iv_major */
+
+	for (size_t i = 0; i < IMG_BODY_LEN; i++) {
+		buf[off++] = (uint8_t)i;
+	}
+
+	if (prot != 0) {
+		sys_put_le16(0x6908, &buf[off]);
+		sys_put_le16(prot, &buf[off + 2]);
+		off += 4;
+		if (vid != NULL) {
+			sys_put_le16(0x74, &buf[off]);
+			sys_put_le16(16, &buf[off + 2]);
+			uuid_bytes(vid, &buf[off + 4]);
+			off += 20;
+		}
+		if (cid != NULL) {
+			sys_put_le16(0x75, &buf[off]);
+			sys_put_le16(16, &buf[off + 2]);
+			uuid_bytes(cid, &buf[off + 4]);
+			off += 20;
+		}
+	}
+
+	/* Unprotected TLVs: only the hash, made unique per image. */
+	sys_put_le16(0x6907, &buf[off]);
+	sys_put_le16(4 + 4 + SHA256_LEN, &buf[off + 2]);
+	sys_put_le16(TLV_SHA256, &buf[off + 4]);
+	sys_put_le16(SHA256_LEN, &buf[off + 6]);
+	off += 8;
+	serial++;
+	for (size_t i = 0; i < SHA256_LEN; i++) {
+		hash[i] = (uint8_t)(serial * 31 + i);
+	}
+	memcpy(&buf[off], hash, SHA256_LEN);
+	off += SHA256_LEN;
+
+	return off;
+}
+
+/** @brief One upload request; @p total is sent with the first chunk only. */
+static void upload_chunk(const uint8_t *data, size_t len, size_t off, size_t total,
+			 struct rsp *r)
+{
+	uint8_t buf[IMG_CHUNK + 64];
+	bool ok;
+
+	ZCBOR_STATE_E(zse, 2, buf, sizeof(buf), 0);
+
+	ok = zcbor_map_start_encode(zse, 4) &&
+	     zcbor_tstr_put_lit(zse, "image") && zcbor_uint32_put(zse, 0) &&
+	     zcbor_tstr_put_lit(zse, "off") && zcbor_uint32_put(zse, off);
+	if (off == 0) {
+		ok = ok && zcbor_tstr_put_lit(zse, "len") && zcbor_uint32_put(zse, total);
+	}
+	ok = ok && zcbor_tstr_put_lit(zse, "data") && zcbor_bstr_encode_ptr(zse, data, len) &&
+	     zcbor_map_end_encode(zse, 4);
+	zassert_true(ok, "upload encoding failed");
+
+	smp_xfer(MGMT_OP_WRITE, MGMT_GROUP_ID_IMAGE, IMG_MGMT_ID_UPLOAD, buf,
+		 zse->payload - buf, r);
+}
+
+/** @brief Upload a whole image over SMP; it must be accepted. */
+static void upload(const uint8_t *img, size_t len)
+{
+	static struct rsp r; /* too big for the stack */
+
+	for (size_t off = 0; off < len; off += IMG_CHUNK) {
+		upload_chunk(&img[off], MIN(IMG_CHUNK, len - off), off, len, &r);
+		zassert_false(r.has_err || (r.has_rc && r.rc != 0),
+			      "upload refused at %zu: rc %d", off, r.rc);
+		zassert_equal(r.off, MIN(off + IMG_CHUNK, len));
+	}
+}
+
+/** @brief "image test" (@p confirm false) or "image confirm" of @p hash. */
+static void image_state_write(const uint8_t *hash, bool confirm, struct rsp *r)
+{
+	uint8_t buf[96];
+	bool ok;
+
+	ZCBOR_STATE_E(zse, 2, buf, sizeof(buf), 0);
+
+	ok = zcbor_map_start_encode(zse, 2);
+	if (hash != NULL) {
+		ok = ok && zcbor_tstr_put_lit(zse, "hash") &&
+		     zcbor_bstr_encode_ptr(zse, hash, SHA256_LEN);
+	}
+	ok = ok && zcbor_tstr_put_lit(zse, "confirm") && zcbor_bool_put(zse, confirm) &&
+	     zcbor_map_end_encode(zse, 2);
+	zassert_true(ok, "state write encoding failed");
+
+	smp_xfer(MGMT_OP_WRITE, MGMT_GROUP_ID_IMAGE, IMG_MGMT_ID_STATE, buf,
+		 zse->payload - buf, r);
+}
+
+static void image_erase(struct rsp *r)
+{
+	static const uint8_t req[] = { 0xa1, 0x64, 's', 'l', 'o', 't', 0x01 };
+
+	smp_xfer(MGMT_OP_WRITE, MGMT_GROUP_ID_IMAGE, IMG_MGMT_ID_ERASE, req, sizeof(req), r);
+}
+
+static void assert_ok(const struct rsp *r)
+{
+	zassert_false(r->has_err, "group %u error %u", r->err_group, r->err_rc);
+	zassert_false(r->has_rc && r->rc != 0, "rc %d", r->rc);
+}
+
+static void assert_image(const char *status)
+{
+	static struct rsp r; /* too big for the stack */
+
+	aurora_read(AURORA_MGMT_ID_STATE, &r);
+	zassert_true(r.has_image, "state has no image field");
+	zassert_str_equal(r.image, status);
+}
+
+/**
+ * @brief The running image has just been swapped in for a test, as MCUboot
+ *        leaves the trailer: magic and copy_done set, image_ok not.
+ */
+static void mark_trial(void)
+{
+	const struct flash_area *fa;
+
+	zassert_ok(flash_area_open(PARTITION_ID(slot0_partition), &fa));
+	zassert_ok(boot_write_magic(fa));
+	zassert_ok(boot_write_copy_done(fa));
+	flash_area_close(fa);
+	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_REVERT);
+	zassert_false(boot_is_img_confirmed());
+}
+
+/** @brief Try to arm on the pad; returns the state the machine ends in. */
+static enum sm_state try_arm(void)
+{
+	struct sm_inputs in = {
+		.armed = 1, .log_ready = 1, .calibrated = 1,
+		.orientation = { 0.0, 90.0 - start_cfg.T_OA, 0.0 },
+	};
+
+	sm_update(&in);
+
+	return sm_get_state();
+}
+
+ZTEST(aurora_mgmt, test_state_reports_image)
+{
+	assert_image("confirmed");
+
+	zassert_ok(boot_request_upgrade(BOOT_UPGRADE_TEST));
+	(void)sm_image_refresh();
+	assert_image("pending");
+
+	erase_slot(PARTITION_ID(slot1_partition));
+	mark_trial();
+	(void)sm_image_refresh();
+	assert_image("unconfirmed");
+}
+
+/** Upload, test, and the vehicle no longer arms until the swap is done. */
+ZTEST(aurora_mgmt, test_image_test_own_board)
+{
+	static uint8_t img[1024];
+	uint8_t hash[SHA256_LEN];
+	static struct rsp r; /* too big for the stack */
+
+	upload(img, build_image(img, own_vid, own_cid, hash));
+	assert_image("confirmed");
+
+	image_state_write(hash, false, &r);
+	assert_ok(&r);
+
+	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_TEST, "image not marked for test");
+	/* Refreshed by the command itself, not by the test. */
+	assert_image("pending");
+	zassert_equal(try_arm(), SM_IDLE, "armed with a swap pending");
+}
+
+static void expect_test_refused(const char *vid, const char *cid, enum aurora_mgmt_err err)
+{
+	static uint8_t img[1024];
+	uint8_t hash[SHA256_LEN];
+	static struct rsp r; /* too big for the stack */
+
+	upload(img, build_image(img, vid, cid, hash));
+	image_state_write(hash, false, &r);
+
+	assert_group_err(&r, err);
+	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE, "refused image marked anyway");
+	assert_image("confirmed");
+	zassert_equal(try_arm(), SM_ARMED, "a refused test must not block arming");
+}
+
+ZTEST(aurora_mgmt, test_image_test_other_board_refused)
+{
+	expect_test_refused(own_vid, other_cid, AURORA_MGMT_ERR_IMAGE_WRONG_BOARD);
+}
+
+ZTEST(aurora_mgmt, test_image_test_other_vendor_refused)
+{
+	expect_test_refused(other_vid, own_cid, AURORA_MGMT_ERR_IMAGE_WRONG_BOARD);
+}
+
+ZTEST(aurora_mgmt, test_image_test_no_board_id_refused)
+{
+	expect_test_refused(NULL, NULL, AURORA_MGMT_ERR_IMAGE_NO_BOARD_ID);
+}
+
+ZTEST(aurora_mgmt, test_image_test_half_board_id_refused)
+{
+	expect_test_refused(NULL, own_cid, AURORA_MGMT_ERR_IMAGE_NO_BOARD_ID);
+}
+
+/** Confirming another slot without a trial boot is turned off. */
+ZTEST(aurora_mgmt, test_image_confirm_other_slot_refused)
+{
+	static uint8_t img[1024];
+	uint8_t hash[SHA256_LEN];
+	static struct rsp r; /* too big for the stack */
+
+	upload(img, build_image(img, own_vid, own_cid, hash));
+	image_state_write(hash, true, &r);
+
+	zassert_true(r.has_err || (r.has_rc && r.rc != 0), "confirmed an untested image");
+	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
+}
+
+/**
+ * Right after a swap the trial image can always be confirmed, whatever the
+ * other slot holds; arming works again afterwards.
+ */
+ZTEST(aurora_mgmt, test_image_confirm_on_trial)
+{
+	static uint8_t img[1024];
+	uint8_t hash[SHA256_LEN];
+	static struct rsp r; /* too big for the stack */
+
+	/* Uploads are not checked, only marking is. */
+	upload(img, build_image(img, NULL, NULL, hash));
+	mark_trial();
+	(void)sm_image_refresh();
+	zassert_equal(try_arm(), SM_IDLE, "armed on an unconfirmed image");
+
+	image_state_write(NULL, true, &r);
+	assert_ok(&r);
+
+	zassert_true(boot_is_img_confirmed(), "confirm did not reach the trailer");
+	assert_image("confirmed");
+	zassert_equal(try_arm(), SM_ARMED);
+}
+
+/**
+ * An image that is unconfirmed without a swap (flashed with imgtool --pad)
+ * lets img_mgmt mark the other slot, so the board ID is checked there too.
+ */
+ZTEST(aurora_mgmt, test_image_test_checked_when_padded)
+{
+	static uint8_t img[1024];
+	const struct flash_area *fa;
+	uint8_t hash[SHA256_LEN];
+	static struct rsp r; /* too big for the stack */
+
+	upload(img, build_image(img, own_vid, other_cid, hash));
+
+	zassert_ok(flash_area_open(PARTITION_ID(slot0_partition), &fa));
+	zassert_ok(boot_write_magic(fa));
+	flash_area_close(fa);
+	zassert_false(boot_is_img_confirmed());
+
+	image_state_write(hash, false, &r);
+	assert_group_err(&r, AURORA_MGMT_ERR_IMAGE_WRONG_BOARD);
+	zassert_not_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_TEST);
+}
+
+/** Upload, test and erase are writes: refused while armed and in flight. */
+ZTEST(aurora_mgmt, test_image_writes_refused_when_armed)
+{
+	static const enum sm_state states[] = { SM_ARMED, SM_BOOST, SM_APOGEE };
+	static uint8_t img[1024];
+	uint8_t hash[SHA256_LEN];
+	size_t len;
+	static struct rsp r; /* too big for the stack */
+
+	len = build_image(img, own_vid, own_cid, hash);
+	upload(img, len);
+
+	ARRAY_FOR_EACH(states, i) {
+		sm_update_force(states[i]);
+
+		upload_chunk(img, IMG_CHUNK, 0, len, &r);
+		zassert_true(r.has_rc && r.rc == MGMT_ERR_EBADSTATE, "upload in %s",
+			     sm_state_str(states[i]));
+
+		image_state_write(hash, false, &r);
+		zassert_true(r.has_rc && r.rc == MGMT_ERR_EBADSTATE, "test in %s",
+			     sm_state_str(states[i]));
+
+		image_erase(&r);
+		zassert_true(r.has_rc && r.rc == MGMT_ERR_EBADSTATE, "erase in %s",
+			     sm_state_str(states[i]));
+	}
+
+	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE, "marked while armed");
+
+	/* Every refused request ended its hold: back on the pad it arms. */
+	sm_update_force(SM_IDLE);
+	assert_image("confirmed");
+	zassert_equal(try_arm(), SM_ARMED);
+}
+
+/** Image reads are what a ground tool watches with: allowed in flight. */
+ZTEST(aurora_mgmt, test_image_list_allowed_in_flight)
+{
+	static struct rsp r; /* too big for the stack */
+
+	sm_update_force(SM_BOOST);
+	smp_xfer(MGMT_OP_READ, MGMT_GROUP_ID_IMAGE, IMG_MGMT_ID_STATE, empty_map,
+		 sizeof(empty_map), &r);
+	assert_ok(&r);
+	zassert_equal(sm_get_state(), SM_BOOST);
+}
+
+/** A new upload over a pending image cancels the swap, and arming works. */
+ZTEST(aurora_mgmt, test_image_upload_cancels_pending)
+{
+	static uint8_t img[1024];
+	uint8_t hash[SHA256_LEN];
+	static struct rsp r; /* too big for the stack */
+
+	upload(img, build_image(img, own_vid, own_cid, hash));
+	image_state_write(hash, false, &r);
+	assert_ok(&r);
+	assert_image("pending");
+
+	upload(img, build_image(img, own_vid, own_cid, hash));
+	assert_image("confirmed");
+	zassert_equal(try_arm(), SM_ARMED);
 }

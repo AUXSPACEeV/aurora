@@ -32,6 +32,11 @@
 #include <aurora/lib/mgmt.h>
 #include <aurora/lib/state/state.h>
 
+#if defined(CONFIG_AURORA_MGMT_IMAGE)
+#include <aurora/lib/state/image.h>
+#include "aurora_mgmt_internal.h"
+#endif /* CONFIG_AURORA_MGMT_IMAGE */
+
 LOG_MODULE_REGISTER(aurora_mgmt, CONFIG_AURORA_MGMT_LOG_LEVEL);
 
 /* aurora_mgmt_writable - see mgmt.h */
@@ -79,7 +84,7 @@ static enum mgmt_cb_return flight_lock_cb(uint32_t event,
 {
 	const struct mgmt_evt_op_cmd_arg *cmd = data;
 
-	ARG_UNUSED(group);
+	ARG_UNUSED(group); /* used with CONFIG_AURORA_MGMT_IMAGE */
 	ARG_UNUSED(abort_more);
 
 	if (event != MGMT_EVT_OP_CMD_RECV || prev_status != MGMT_CB_OK ||
@@ -90,7 +95,24 @@ static enum mgmt_cb_return flight_lock_cb(uint32_t event,
 	bool locked = reads_card(cmd->group, cmd->id) ||
 		      (cmd->op == MGMT_OP_WRITE && !write_always_allowed(cmd->group, cmd->id));
 
+#if defined(CONFIG_AURORA_MGMT_IMAGE)
+	/* Hold the state machine in IDLE before looking at its state: from
+	 * here on it either has armed already, and the check below refuses,
+	 * or it does not arm until the command is done (image.c ends the
+	 * hold).  Otherwise it could arm between this check and the command
+	 * marking an image for the next reset.
+	 */
+	if (cmd->group == MGMT_GROUP_ID_IMAGE && cmd->op == MGMT_OP_WRITE) {
+		sm_image_hold();
+	}
+#endif /* CONFIG_AURORA_MGMT_IMAGE */
+
 	if (!locked || aurora_mgmt_writable()) {
+#if defined(CONFIG_AURORA_MGMT_IMAGE)
+		if (!aurora_mgmt_image_check(cmd, rc, group)) {
+			return MGMT_CB_ERROR_ERR;
+		}
+#endif /* CONFIG_AURORA_MGMT_IMAGE */
 		return MGMT_CB_OK;
 	}
 

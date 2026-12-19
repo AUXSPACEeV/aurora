@@ -15,6 +15,39 @@ config AURORA_MGMT_FLIGHT_LOCK
 	  MCUmgr and the state machine gets it, so a management command can
 	  never reach an armed or flying vehicle.
 
+config AURORA_MGMT_IMAGE
+	bool
+	default y
+	depends on MCUMGR_GRP_IMG
+	select AURORA_MGMT
+	select AURORA_STATE_MACHINE_IMAGE_GATE
+	help
+	  Guard rails for MCUmgr's image group, not user-selectable: any
+	  build with firmware upload gets them.  The state machine does not
+	  arm while an image command runs or an image is unconfirmed or
+	  pending, and an image is only marked for its trial boot if it
+	  carries this board's ID (AURORA_MGMT_IMAGE_VID / _CID).
+
+if AURORA_MGMT_IMAGE
+
+config AURORA_MGMT_IMAGE_VID
+	string "Board ID: vendor UUID"
+	default MCUBOOT_IMGTOOL_UUID_VID_NAME if MCUBOOT_IMGTOOL_UUID_VID
+	help
+	  Vendor UUID an uploaded image has to carry (imgtool --vid), as a
+	  raw UUID.  Defaults to the one this image is signed with, which the
+	  board's Kconfig.defconfig sets.  The build fails without one.
+
+config AURORA_MGMT_IMAGE_CID
+	string "Board ID: image class UUID"
+	default MCUBOOT_IMGTOOL_UUID_CID_NAME if MCUBOOT_IMGTOOL_UUID_CID
+	help
+	  Image class UUID an uploaded image has to carry (imgtool --cid), as
+	  a raw UUID: one per board and board revision that cannot run each
+	  other's images.  Defaults to the one this image is signed with.
+
+endif # AURORA_MGMT_IMAGE
+
 config AURORA_MGMT
 	bool "Aurora MCUmgr group"
 	select MCUMGR_SMP_CBOR_MIN_DECODING_LEVEL_3
