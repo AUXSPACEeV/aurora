@@ -27,7 +27,9 @@
  * Commands of the aurora group (CBOR maps, SMP version 2; the full request
  * and response layout is in doc/lib/mgmt.md):
  *
- * - state (read): state name and ID, in_flight, writable.
+ * - state (read): state name and ID, in_flight, writable, and with the
+ *   firmware image arm gate built in, image: the boot status of the running
+ *   firmware ("confirmed", "unconfirmed", "pending" or "unknown").
  * - thresholds (read): the running thresholds as values: {NAME: int}.
  * - thresholds (write): values, defaults, save; responds values, saved.
  * - threshold_info (read): name, unit, desc, min, max, default per field.
@@ -72,6 +74,8 @@ enum aurora_mgmt_err {
 	AURORA_MGMT_ERR_FIELD_UNKNOWN,    /**< No threshold with this name. */
 	AURORA_MGMT_ERR_FIELD_RANGE,      /**< Value outside the field's limits. */
 	AURORA_MGMT_ERR_STORE_FAILED,     /**< Applied, but saving to flash failed. */
+	AURORA_MGMT_ERR_IMAGE_WRONG_BOARD, /**< Image state write: the image is for another board. */
+	AURORA_MGMT_ERR_IMAGE_NO_BOARD_ID, /**< Image state write: the image has no board ID. */
 };
 
 /**

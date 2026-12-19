@@ -31,6 +31,10 @@
 #include <aurora/lib/state/config.h>
 #include <aurora/lib/state/state.h>
 
+#if defined(CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE)
+#include <aurora/lib/state/image.h>
+#endif /* CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE */
+
 #include "aurora_mgmt_internal.h"
 
 LOG_MODULE_DECLARE(aurora_mgmt, CONFIG_AURORA_MGMT_LOG_LEVEL);
@@ -177,6 +181,12 @@ static int state_read(struct smp_streamer *ctxt)
 	     zcbor_bool_put(zse, sm_inflight()) &&
 	     zcbor_tstr_put_lit(zse, "writable") &&
 	     zcbor_bool_put(zse, aurora_mgmt_writable());
+
+#if defined(CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE)
+	/* Anything but "confirmed" keeps the machine from arming. */
+	ok = ok && zcbor_tstr_put_lit(zse, "image") &&
+	     zcbor_tstr_put_term(zse, sm_image_status_str(sm_image_status()), NAME_MAX_LEN);
+#endif /* CONFIG_AURORA_STATE_MACHINE_IMAGE_GATE */
 
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
@@ -356,6 +366,8 @@ static int aurora_mgmt_translate_error_code(uint16_t err)
 	case AURORA_MGMT_ERR_FIELD_UNKNOWN:
 		return MGMT_ERR_ENOENT;
 	case AURORA_MGMT_ERR_FIELD_RANGE:
+	case AURORA_MGMT_ERR_IMAGE_WRONG_BOARD:
+	case AURORA_MGMT_ERR_IMAGE_NO_BOARD_ID:
 		return MGMT_ERR_EINVAL;
 	case AURORA_MGMT_ERR_STORE_FAILED:
 	case AURORA_MGMT_ERR_UNKNOWN:

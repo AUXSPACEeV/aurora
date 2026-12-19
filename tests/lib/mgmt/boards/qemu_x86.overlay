@@ -10,6 +10,10 @@
 / {
 	chosen {
 		auxspace,sm-config = &sm_config;
+		/* Where img_mgmt and the arm gate look for the running image's
+		 * trailer.  Nothing runs from it on qemu_x86.
+		 */
+		zephyr,code-partition = &slot0_partition;
 	};
 
 	ramdisk0 {
