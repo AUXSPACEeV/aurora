@@ -7,7 +7,7 @@
 /dts-v1/;
 
 #include <espressif/esp32s3/esp32s3.dtsi>
-#include <espressif/partitions_0x0_amp.dtsi>
+#include <espressif/partitions_0x0_amp_16M.dtsi>
 #include "../core65-pinctrl-common.dtsi"
 #include "../core65.dtsi"
 
