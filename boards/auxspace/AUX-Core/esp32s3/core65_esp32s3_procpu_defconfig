@@ -8,3 +8,7 @@ CONFIG_CLOCK_CONTROL=y
 
 # Disable nested interrupts
 CONFIG_XTENSA_INTERRUPT_NONPREEMPTABLE=y
+
+# WROOM-1U-N16R8. Without this the image header says 2 MB (the Kconfig
+# default), and only `west flash` corrects it via --flash-size detect.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y

@@ -190,6 +190,30 @@ esptool --chip esp32s3 -p /dev/tty<ESP_DEV> -b 921600 write-flash \
   0x20000 build/sensor_board/zephyr/zephyr.signed.bin
 ```
 
-`--flash-size detect` matches what `west flash` does. Without it, the
-bootloader header keeps the Kconfig default of 2 MB rather than the module's
-real 16 MB.
+`--flash-size detect` matches what `west flash` does. The board defconfig
+already sets `CONFIG_ESPTOOLPY_FLASHSIZE_16MB`, so the flag is only a
+safeguard.
+
+### Flash layout
+
+AUX-Core uses Zephyr's 16 MB layout (`espressif/partitions_0x0_amp_16M.dtsi`):
+
+| Partition          | Offset     | Size    |
+|--------------------|------------|---------|
+| MCUboot            | `0x0`      | 64 KiB  |
+| `sys`              | `0x10000`  | 64 KiB  |
+| `slot0` (image-0)  | `0x20000`  | 5952 KiB|
+| `slot1` (image-1)  | `0x5f0000` | 5952 KiB|
+| APP CPU slots      | `0xbc0000` | 2 × 1984 KiB |
+| LP core slots      | `0xfa0000` | 2 × 32 KiB |
+| `storage`          | `0xfb0000` | 192 KiB |
+| `coredump`         | `0xfff000` | 4 KiB   |
+
+`sensor_board` takes the last 4 KiB of `storage` (`0xfdf000`) for the
+`sm-config` flight-threshold page, which leaves 188 KiB of `storage`.
+
+```{note}
+Boards flashed before the switch to this layout (December 2026) had their
+slots at the 4 MB layout's offsets. Flash them once over USB; an SMP
+update from the old layout writes to the wrong place.
+```
