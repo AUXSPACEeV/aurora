@@ -11,12 +11,12 @@
 #include "../core65-pinctrl-common.dtsi"
 #include "../core65.dtsi"
 
-/* ESP32-S3-WROOM-1-N8R8: 8 MB quad flash, 8 MB octal PSRAM. Zephyr 4.5
+/* ESP32-S3-WROOM-1U-N16R8: 16 MB quad flash, 8 MB octal PSRAM. Zephyr 4.5
  * dropped the per-module SoC dtsi, so the board describes both itself.
  */
 &flash0 {
-	reg = <0x0 DT_SIZE_M(8)>;
-	ranges = <0x0 0x0 DT_SIZE_M(8)>;
+	reg = <0x0 DT_SIZE_M(16)>;
+	ranges = <0x0 0x0 DT_SIZE_M(16)>;
 };
 
 &psram0 {
