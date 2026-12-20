@@ -44,7 +44,9 @@ needs, but none of it has been verified against real hardware yet.
 - CAN/TWAI controller, shared between both AUX-Stack data connectors, behind
   a TI TCAN334 transceiver whose `STB` and `SHDN` pins are driven from GPIO
   (modelled as the `can_phy0` `can-transceiver-gpio` node).
-- ESP32-S3 built-in Wi-Fi and Bluetooth LE (external antenna, see above)
+- ESP32-S3 built-in Wi-Fi and Bluetooth LE (external antenna, see above).
+  `sensor_board` uses neither: the BLE {doc}`pad link </lib/pad_link>` is
+  off on AUX-Core for now.
 - USB-C with a CH224A PD sink (9V PD); USB Serial/JTAG for console, programming
   and debugging
 - 3-pin JST-SH debug header (J5) on `uart0`: pin 1 RX, pin 2 GND, pin 3 TX

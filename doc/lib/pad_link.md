@@ -19,9 +19,8 @@ device).
 :::{warning}
 **Experimental on ESP32-S3: it can freeze the flight computer.**
 
-This was observed on µMeter (`micrometer`). **AUX-Core (`core65`) also has an
-ESP32-S3 and the pad link enabled, so assume that it is affected too**, even
-though this has not been confirmed. Keeping a BLE connection open
+This was observed on µMeter (`micrometer`), the only board that enables
+the pad link. Keeping a BLE connection open
 and streaming live data on the notify path can, after anywhere from a
 few seconds to a few minutes, make the whole flight computer
 **freeze**: it stops responding to everything, including the USB console,
