@@ -16,7 +16,9 @@
 #include <zephyr/dt-bindings/pinctrl/esp32s3-gpio-sigmap.h>
 
 &pinctrl {
-	/* Debug header J5 (GND / VBus / TX / RX) */
+	/* Debug header J5, 3-pin JST-SH: 1 = RX (into the MCU), 2 = GND,
+	 * 3 = TX. No supply pin.
+	 */
 	uart0_default: uart0_default {
 		group1 {
 			pinmux = <UART0_TX_GPIO43>;
@@ -71,8 +73,8 @@
 	 */
 	i2c1_default: i2c1_default {
 		group1 {
-			pinmux = <I2C1_SDA_GPIO13>,
-				 <I2C1_SCL_GPIO14>;
+			pinmux = <I2C1_SDA_GPIO14>,
+				 <I2C1_SCL_GPIO13>;
 			bias-disable;
 			drive-open-drain;
 			output-high;

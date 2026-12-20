@@ -6,9 +6,11 @@
 The Auxspace e.V. AUX-Core 65 PCB is the "brain board" at the heart of the
 **AUX-Stack**, a modular avionics stack made up of interconnected PCBs.
 It is built around an
-[ESP32-S3-WROOM-1](https://www.espressif.com/en/products/modules/esp32-s3)
-module (8 MB flash, 8 MB PSRAM) from
-[Espressif](https://www.espressif.com/).
+[ESP32-S3-WROOM-1U-N16R8](https://www.espressif.com/en/products/modules/esp32-s3)
+module (16 MB quad flash, 8 MB octal PSRAM) from
+[Espressif](https://www.espressif.com/). The `-1U` variant has no PCB
+antenna; Wi-Fi and Bluetooth need an external 2.4 GHz antenna on the
+module's U.FL connector.
 
 More about the SoC itself can be found in the zephyr docs of the
 [ESP32-S3](https://docs.zephyrproject.org/latest/boards/espressif/esp32s3_devkitc/doc/index.html).
@@ -37,14 +39,17 @@ needs, but none of it has been verified against real hardware yet.
     `0x6b`, INT1 wired
   - TE MS5607-02BA barometer, address `0x77`, polled (no interrupt pin)
   - ST LIS3MDL magnetometer, address `0x1c`, DRDY wired
-- Native (4-bit) SDHC µSD-card slot. `CD/DAT3` is shared, so the slot has
-  no separate card-detect line.
+- Native (4-bit) SDHC µSD-card slot. `CD/DAT3` is shared and the socket's
+  card-detect switch is not connected, so there is no card-detect line.
 - CAN/TWAI controller, shared between both AUX-Stack data connectors, behind
   a TI TCAN334 transceiver whose `STB` and `SHDN` pins are driven from GPIO
   (modelled as the `can_phy0` `can-transceiver-gpio` node).
-- ESP32-S3 built-in Wi-Fi and Bluetooth LE
+- ESP32-S3 built-in Wi-Fi and Bluetooth LE (external antenna, see above)
 - USB-C with a CH224A PD sink (9V PD); USB Serial/JTAG for console, programming
   and debugging
+- 3-pin JST-SH debug header (J5) on `uart0`: pin 1 RX, pin 2 GND, pin 3 TX
+- Test points on every SD line (TP1-TP6), on the sensor I2C bus (TP7/TP8)
+  and on the stack I2C bus on both sides of the R5/R7 links (TP9-TP12)
 
 There is no remove-before-flight connector on rev 01 and none is needed: the
 AUX-Pwr board gates this board's power instead - see [Arming](#arming).
@@ -59,8 +64,37 @@ by the SD slot and the bottom connector's UART.
 
 ## Connections and IOs
 
-A detailed physical pinout diagram is not yet available, since the PCB is
-under active development.
+A physical pinout diagram is not yet available. The GPIO assignment of
+rev 01, taken from the KiCad netlist, is:
+
+| GPIO   | Function                                   | Devicetree                       |
+|--------|--------------------------------------------|----------------------------------|
+| 0      | BOOT button (SW3), strapping pin           | `button0`                        |
+| 1 / 2  | UART TX / RX, top connector J1             | `uart1` (`aux_data_uart_top`)    |
+| 3      | STATE LED (D4), strapping pin              | `ledc0` channel 1                |
+| 4      | SD CLK                                     | `sdhc0`                          |
+| 5 / 6  | SD DAT0 / DAT1                             | `sdhc0`                          |
+| 7 / 9  | UART RX / TX, bottom connector J2          | `uart2` (`aux_data_uart_bottom`) |
+| 8 / 18 | CAN RXD / TXD (TCAN334)                    | `twai`                           |
+| 10     | LSM6DSV320X INT1                           | `lsm6dsv320x0`                   |
+| 11 / 12| Sensor I2C SDA / SCL                       | `i2c0`                           |
+| 13 / 14| Stack I2C **SCL / SDA**                    | `i2c1` (`aux_data_i2c`)          |
+| 15     | `AUX_DATA_ARM`                             | `arm_status`                     |
+| 16 / 17| TCAN334 STB / SHDN                         | `can_phy0`                       |
+| 19 / 20| USB D- / D+                                | `usb_serial`                     |
+| 21     | LSM6DSO32 INT1                             | `lsm6dso320`                     |
+| 38     | SD-activity LED (D5)                       | `sd_activity_led`                |
+| 39     | `AUX_DATA_PWRFLT`                          | `pwrflt_status`                  |
+| 40     | SD CMD                                     | `sdhc0`                          |
+| 41 / 42| SD DAT3 / DAT2                             | `sdhc0`                          |
+| 43 / 44| Debug UART TX / RX (J5)                    | `uart0`                          |
+| 45     | Buzzer (via Q1), strapping pin             | `ledc0` channel 0                |
+| 46     | `AUX_DATA_LIFTOFF`, strapping pin          | `liftoff_status`                 |
+| 48     | LIS3MDL DRDY                               | `lis3mdl0`                       |
+
+GPIO35-37 are taken by the octal PSRAM, and GPIO47 is not connected.
+Note that the stack I2C bus has SCL on the lower GPIO, the opposite of the
+sensor bus.
 
 ### AUX-Stack data connectors
 
@@ -151,6 +185,11 @@ e.g. for the sensor_board application:
 
 ```bash
 esptool --chip esp32s3 -p /dev/tty<ESP_DEV> -b 921600 write-flash \
+  --flash-size detect \
   0x0 build/mcuboot/zephyr/zephyr.bin \
   0x20000 build/sensor_board/zephyr/zephyr.signed.bin
 ```
+
+`--flash-size detect` matches what `west flash` does. Without it, the
+bootloader header keeps the Kconfig default of 2 MB rather than the module's
+real 16 MB.

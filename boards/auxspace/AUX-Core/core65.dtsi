@@ -4,8 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * AUX-Core-6501 hardware:
- *   - ESP32-S3-WROOM-1 (U4)
- *   - Native SDHC micro-SD slot (J6), 4-bit, no separate card-detect line
+ *   - ESP32-S3-WROOM-1U-N16R8 (U4), external antenna on the module's U.FL
+ *   - Native SDHC micro-SD slot (J6), 4-bit, no separate card-detect line;
+ *     the slot's CD switch is left unconnected
+ *   - Test points: TP1-TP6 on the SD lines, TP7/TP8 on the sensor I2C bus,
+ *     TP9-TP12 on the stack I2C bus (top and bottom side of R5/R7)
  *   - ST LSM6DSO32 6-DoF IMU (U5) at 0x6a, INT1 on GPIO21
  *   - ST LSM6DSV320X high-g IMU (U1) at 0x6b, INT1 on GPIO10
  *   - TE MS5607-02BA barometer (U6) at 0x77, no interrupt line
@@ -165,10 +168,10 @@
 	/* J6 micro-SD slot. CD and DAT3 is shared, so there is no CD here. */
 	sdmmc_default: sdmmc_default {
 		group1 {
-			pinmux = <SDHC0_CLKOUT_GPIO6>,
+			pinmux = <SDHC0_CLKOUT_GPIO4>,
 				 <SDHC0_CMD_GPIO40>,
 				 <SDHC0_DATA0_GPIO5>,
-				 <SDHC0_DATA1_GPIO4>,
+				 <SDHC0_DATA1_GPIO6>,
 				 <SDHC0_DATA2_GPIO42>,
 				 <SDHC0_DATA3_GPIO41>;
 			bias-pull-up;
