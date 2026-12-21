@@ -496,26 +496,27 @@ static void handle_imu(const struct imu_data *imu_data)
 static void handle_pyro(enum sm_state state, enum sm_state *pyro_state, const struct device *pyro0)
 {
 #if defined(CONFIG_PYRO)
-	if (state == *pyro_state)
-		return;
+if (state == *pyro_state)
+return;
 
 #define PYRO_ACT(fn, ch, past, action)                                                                                 \
-	do {                                                                                                               \
-		if (fn(pyro0, ch))                                                                                             \
-			LOG_ERR("Failed to " action " pyro0 channel " #ch);                                                        \
-		else                                                                                                           \
-			LOG_INF(past " pyro0 channel " #ch);                                                                       \
-	} while (0)
+do {                                                                                                               \
+	if (fn(pyro0, ch))                                                                                             \
+	LOG_ERR("Failed to " action " pyro0 channel " #ch);                                                        \
+	else                                                                                                           \
+	LOG_INF(past " pyro0 channel " #ch);                                                                       \
+} while (0)
 
-	switch (state) {
+switch (state) {
 	/* Calibration runs in the background while IDLE, but pyros must not
-	 * go live until SM_ARMED; SM_ERROR is only ever held pre-flight
-	 * (arming interlock). Keep the channels safe in both, explicit
-	 * rather than relying on the default no-op case, for auditability
-	 * of this flight-critical switch.
-	 */
+	* go live until SM_ARMED; SM_ERROR is only ever held pre-flight
+	* (arming interlock). Keep the channels safe in both, explicit
+	* rather than relying on the default no-op case, for auditability
+	* of this flight-critical switch.
+	*/
 	case SM_IDLE:
 	case SM_ERROR:
+	case SM_LANDED:
 		PYRO_ACT(pyro_disarm, 0, "Disarmed", "disarm");
 		PYRO_ACT(pyro_disarm, 1, "Disarmed", "disarm");
 		break;
