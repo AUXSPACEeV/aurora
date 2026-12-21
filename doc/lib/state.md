@@ -21,8 +21,11 @@ implementation defines a 9-state flight sequence driven by sensor thresholds.
 ```{table} Signals
 | Signal | Comment |
 | --- | --- |
-| ARM | *ARM* signal from extern. Arms the pyro channels as well |
-| DISARM | *DISARM* signal from extern. Disarms the pyro channels as well |
+| Arm Condition | See table {ref}`Arm Modes <arming>` below.  |
+| Log online | Flight log is online and not busy with a conversion. |
+| Attitude calibration | Attitude calibration has finished. |
+| Log offline | Flight log is offline. |
+| Disarm Condition | See table {ref}`Arm Modes <arming>` below. |
 ```
 
 ```{table} Sensor Readings
@@ -58,11 +61,13 @@ State transitions are also driven by sensor thresholds configured via Kconfig
 The state machine has three arming modes. Exactly one is active, selected by
 the `CONFIG_AURORA_STATE_MACHINE_ARM_SOURCE` choice:
 
+```{table} Arm Modes
 | Mode | Option | What arms the vehicle | What disarms it before liftoff | Used by |
 | --- | --- | --- | --- | --- |
 | Tilt (default) | `CONFIG_AURORA_STATE_MACHINE_ARM_TILT` | Raising it to at least `ARM_ANGLE` | Staying below `DISARM_ANGLE` for `DISARM_ANGLE_SAMPLES` updates | `sensor_board_v2` |
 | Power | `CONFIG_AURORA_STATE_MACHINE_ARM_POWER` | Powering the board | Cutting the power | AUX-Core |
 | RBF | `CONFIG_AURORA_STATE_MACHINE_RBF` | Releasing the {ref}`RBF input <rbf>` | Asserting the RBF input | µMeter |
+```
 
 In every mode, the machine only goes from `IDLE` to `ARMED` once:
 
