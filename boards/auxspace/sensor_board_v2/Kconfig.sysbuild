@@ -9,7 +9,7 @@ choice BOOTLOADER
 endchoice
 
 choice BOOT_SIGNATURE_TYPE
-	default BOOT_SIGNATURE_TYPE_NONE
+	default BOOT_SIGNATURE_TYPE_ECDSA_P256
 endchoice
 
 endif # SOC_RP2040

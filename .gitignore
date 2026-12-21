@@ -83,3 +83,6 @@ __pycache__/
 
 # Native sim flight log
 flash.bin
+
+# signing keys: never commit private keys
+*.pem
