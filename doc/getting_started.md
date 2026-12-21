@@ -115,6 +115,41 @@ Without `--sysbuild`, the output is in `build/zephyr/`, e.g.
 `build/zephyr/zephyr.uf2` for the RP2350.
 ````
 
+(signing-keys)=
+### Image signing
+
+All boards that use MCUboot (AUX-Core, µMeter, sensor_board_v2 on RP2040 and
+AUX-Tel) sign the application with ECDSA P-256. A board only accepts images
+that were signed with the key of its bootloader, so flash the bootloader and
+the application from the same build, or sign with the same key.
+
+By default, sysbuild uses the sample key of MCUboot (`root-ec-p256.pem`). It is
+public, so it is fine on the bench, but **never use it for flight hardware**:
+anyone can sign firmware that such a bootloader accepts. The build prints a
+CMake warning whenever it falls back to this key.
+
+Use your own key with the `-D` option:
+
+```shell
+west build -p --sysbuild -b core65/esp32s3/procpu sensor_board \
+  -- -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$PWD/my-key.pem\"
+```
+
+Create a key with imgtool (`pip install imgtool`, it is also in the Zephyr
+requirements):
+
+```shell
+imgtool keygen -k my-key.pem -t ecdsa-p256
+```
+
+You only create the key once. Keep it and use the same file for every later
+build. A new key means a new bootloader, so boards that were flashed with the
+old one reject your images.
+
+Private keys must not be committed. `*.pem` is in `.gitignore`. For how signing
+works, see {doc}`signing`. CI builds use keys from GitHub secrets, see
+{ref}`Signing in CI <signing-ci>`.
+
 ### Interactive Kconfig
 
 ```shell

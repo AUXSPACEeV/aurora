@@ -1,0 +1,45 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+
+name: MCUboot signing key
+description: >-
+  Writes a base64 encoded PEM key (passed in by the calling workflow, usually
+  from a secret) to a private temporary file. Fails if the key is empty, so
+  that CI never signs with the public MCUboot sample key. Delete the file
+  afterwards.
+
+inputs:
+  key:
+    description: Base64 encoded PEM private key (base64 -w0 key.pem).
+    required: false
+    default: ""
+  name:
+    description: File name below RUNNER_TEMP.
+    required: false
+    default: mcuboot-signing.pem
+
+outputs:
+  file:
+    description: Path of the key file.
+    value: ${{ steps.write.outputs.file }}
+
+runs:
+  using: composite
+  steps:
+    - id: write
+      shell: bash
+      env:
+        KEY_B64: ${{ inputs.key }}
+        KEY_FILE: ${{ runner.temp }}/${{ inputs.name }}
+      run: |
+        if [ -z "${KEY_B64}" ]; then
+          echo "::error::no MCUboot signing key was given, is the secret set?"
+          exit 1
+        fi
+        if ! (umask 077 && echo "${KEY_B64}" | base64 -d > "${KEY_FILE}") 2> /dev/null \
+          || ! openssl pkey -in "${KEY_FILE}" -noout 2> /dev/null; then
+          rm -f "${KEY_FILE}"
+          echo "::error::the secret is not a base64 encoded PEM private key"
+          exit 1
+        fi
+        echo "file=${KEY_FILE}" >> "${GITHUB_OUTPUT}"

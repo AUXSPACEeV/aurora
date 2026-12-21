@@ -87,12 +87,39 @@ jobs:
         run: |
           west blobs fetch
 
+      - name: MCUboot signing key
+        # Only sysbuild (MCUboot) images are signed. Production key.
+        if: contains(matrix.extra_args, '--sysbuild')
+        id: key
+        uses: ./aurora/.github/actions/mcuboot-signing-key
+        with:
+          key: ${{ secrets.MCUBOOT_REL_SIGNING_KEY }}
+
       - name: Build firmware
         working-directory: aurora
         shell: bash
+        env:
+          AURORA_SIGNING_KEY: ${{ steps.key.outputs.file }}
         run: |
+          sign_args=()
+          if [ -n "${AURORA_SIGNING_KEY}" ]; then
+            sign_args+=("-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"${AURORA_SIGNING_KEY}\"")
+          fi
           west build -b ${{ matrix.board }} ${{ matrix.extra_args }} ${{ matrix.app }} \
-            -- ${{ matrix.cmake_args }}
+            -- ${{ matrix.cmake_args }} "${sign_args[@]}"
+
+      - name: Verify image signature
+        if: contains(matrix.extra_args, '--sysbuild')
+        uses: ./aurora/.github/actions/mcuboot-verify-images
+        with:
+          key-file: ${{ steps.key.outputs.file }}
+          path: aurora/build/${{ matrix.app }}
+
+      # Nothing after this point needs the key (tests, artifacts, upload).
+      - name: Remove signing key
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/mcuboot-signing.pem"
 
       - name: Collect artifacts
         working-directory: aurora

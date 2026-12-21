@@ -45,11 +45,39 @@ jobs:
         run: |
           west blobs fetch
 
+      - name: MCUboot development signing key
+        # Secret of the repository, NOT the production key of the release
+        # workflow. The job fails if it is missing (e.g. pull requests from
+        # forks cannot read secrets), so CI never signs with the sample key.
+        id: key
+        uses: ./aurora/.github/actions/mcuboot-signing-key
+        with:
+          key: ${{ secrets.MCUBOOT_DEV_SIGNING_KEY }}
+
       - name: Build firmware
         working-directory: aurora
         shell: bash
+        env:
+          AURORA_SIGNING_KEY: ${{ steps.key.outputs.file }}
         run: |
-          west twister -T sensor_board -v --inline-logs --integration --outdir twister-out-firmware
+          sign_args=()
+          if [ -n "${AURORA_SIGNING_KEY}" ]; then
+            sign_args+=("-x=SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"${AURORA_SIGNING_KEY}\"")
+          fi
+          west twister -T sensor_board -v --inline-logs --integration --outdir twister-out-firmware \
+            "${sign_args[@]}"
+
+      - name: Verify image signatures
+        uses: ./aurora/.github/actions/mcuboot-verify-images
+        with:
+          key-file: ${{ steps.key.outputs.file }}
+          path: aurora/twister-out-firmware
+
+      # Nothing after this point needs the key (tests, artifacts, upload).
+      - name: Remove signing key
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/mcuboot-signing.pem"
 
       - name: Twister Tests
         working-directory: aurora

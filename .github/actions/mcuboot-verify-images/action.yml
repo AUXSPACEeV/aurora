@@ -1,0 +1,50 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Verify MCUboot images
+description: >-
+  Checks that every zephyr.signed.bin below a directory is signed with the given
+  key, and fails if there is none. Use it after the build, next to the
+  mcuboot-signing-key action, so that an image signed with the wrong key (or
+  the public MCUboot sample key) never passes CI.
+
+inputs:
+  key-file:
+    description: Private signing key (PEM) the images have to be signed with.
+    required: true
+  path:
+    description: Directory that is searched for zephyr.signed.bin.
+    required: true
+  imgtool:
+    description: imgtool script of the MCUboot module, relative to the workspace.
+    required: false
+    default: bootloader/mcuboot/scripts/imgtool.py
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KEY_FILE: ${{ inputs.key-file }}
+        IMAGE_DIR: ${{ inputs.path }}
+        IMGTOOL: ${{ inputs.imgtool }}
+      run: |
+        set -eo pipefail
+        if [ -z "${KEY_FILE}" ]; then
+          echo "::error::no signing key given, cannot verify the images"
+          exit 1
+        fi
+        pub="$(mktemp)"
+        trap 'rm -f "${pub}"' EXIT
+        openssl pkey -in "${KEY_FILE}" -pubout -out "${pub}"
+        count=0
+        while read -r image; do
+          echo "Verifying ${image}"
+          python3 "${IMGTOOL}" verify -k "${pub}" "${image}"
+          count=$((count + 1))
+        done < <(find "${IMAGE_DIR}" -name zephyr.signed.bin)
+        if [ "${count}" -eq 0 ]; then
+          echo "::error::no signed images found in ${IMAGE_DIR}, signing is not working"
+          exit 1
+        fi
+        echo "Verified ${count} images"

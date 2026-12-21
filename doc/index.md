@@ -63,6 +63,7 @@ with the standard 6 or 9-DoF IMU).
 getting_started
 configuration
 testing
+signing
 ```
 
 ```{toctree}
