@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <limits.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/shell/shell.h>
@@ -81,6 +81,18 @@ static int cmd_info(const struct shell *sh, size_t argc, char **argv)
 	return run_at(sh, "AT+RX");
 }
 
+/* Returns -1, which no command accepts, unless all of @p str is a number. */
+static int parse_number(const char *str)
+{
+	int err = 0;
+	long value = shell_strtol(str, 10, &err);
+
+	if (err != 0 || value < 0 || value > INT_MAX) {
+		return -1;
+	}
+	return (int)value;
+}
+
 static int cmd_channel(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc != 2) {
@@ -91,7 +103,7 @@ static int cmd_channel(const struct shell *sh, size_t argc, char **argv)
 		return -EBUSY;
 	}
 
-	int ch = atoi(argv[1]);
+	int ch = parse_number(argv[1]);
 	if (ch < 1 || ch > 127) {
 		shell_error(sh, "Channel out of range (1..127)");
 		return -EINVAL;
@@ -117,7 +129,7 @@ static int cmd_baud(const struct shell *sh, size_t argc, char **argv)
 		return -EBUSY;
 	}
 
-	int b = atoi(argv[1]);
+	int b = parse_number(argv[1]);
 	bool ok = false;
 	for (size_t i = 0; i < ARRAY_SIZE(allowed); i++) {
 		if (allowed[i] == b) {
@@ -126,7 +138,7 @@ static int cmd_baud(const struct shell *sh, size_t argc, char **argv)
 		}
 	}
 	if (!ok) {
-		shell_error(sh, "Unsupported baud %d", b);
+		shell_error(sh, "Unsupported baud %s", argv[1]);
 		return -EINVAL;
 	}
 
@@ -151,7 +163,7 @@ static int cmd_power(const struct shell *sh, size_t argc, char **argv)
 		return -EBUSY;
 	}
 
-	int p = atoi(argv[1]);
+	int p = parse_number(argv[1]);
 	if (p < 1 || p > 8) {
 		shell_error(sh, "Power out of range (1..8; 8 = +20 dBm)");
 		return -EINVAL;
@@ -172,7 +184,7 @@ static int cmd_mode(const struct shell *sh, size_t argc, char **argv)
 		return -EBUSY;
 	}
 
-	int m = atoi(argv[1]);
+	int m = parse_number(argv[1]);
 	if (m < 1 || m > 4) {
 		shell_error(sh, "FU mode out of range (1..4)");
 		return -EINVAL;

@@ -8,7 +8,6 @@
  * relay role, the stack UART in the receive role.
  */
 
-#include <stdlib.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
@@ -82,8 +81,13 @@ static int cmd_test(const struct shell *sh, size_t argc, char **argv)
 	uint8_t frame[AURORA_TELEMETRY_WIRE_MAX_FRAME];
 
 	if (argc > 1) {
-		long n = strtol(argv[1], NULL, 0);
+		int err = 0;
+		long n = shell_strtol(argv[1], 0, &err);
 
+		if (err != 0) {
+			shell_error(sh, "payload length is not a number: %s", argv[1]);
+			return -EINVAL;
+		}
 		if (n < 0 || n > AURORA_TELEMETRY_WIRE_MAX_PAYLOAD) {
 			shell_error(sh, "payload length out of range (0..%d)",
 				    AURORA_TELEMETRY_WIRE_MAX_PAYLOAD);

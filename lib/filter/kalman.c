@@ -123,7 +123,7 @@ int filter_predict(struct filter *filter, int64_t dt, double a_vert)
 int filter_update(struct filter *filter, double z)
 {
 	if (filter == NULL)
-	return -EINVAL;
+		return -EINVAL;
 
 	if (!isfinite(z))
 		return -EDOM;
