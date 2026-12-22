@@ -24,6 +24,7 @@ Must be loaded after ``zephyr.domain``.
 
 import os
 
+import aurora_maintainers
 from docutils import nodes
 from sphinx.transforms import SphinxTransform
 from sphinx.util import logging
@@ -72,13 +73,6 @@ class ConvertShieldNode(SphinxTransform):
         for node in list(self.document.findall(ShieldNode)):
             self.convert_node(node)
 
-    def _status(self):
-        status = self.config.aurora_board_status
-        return next(
-            (s for board_id, (_, s) in status.items() if board_id in self.env.docname),
-            "Not actively maintained",
-        )
-
     def _sources_url(self):
         # The page lives at <shield dir>/doc/<page>; link to <shield dir>.
         src_rel = os.path.relpath(self.env.doc2path(self.env.docname), self.env.srcdir)
@@ -114,7 +108,7 @@ class ConvertShieldNode(SphinxTransform):
         details = [
             ("Name", nodes.literal(text=node["id"])),
             ("Vendor", node["vendor"]),
-            ("Status", self._status()),
+            ("Status", aurora_maintainers.doc_status(self.env)),
         ]
         for property_name, value in details:
             field = nodes.field()
@@ -148,8 +142,8 @@ class ConvertShieldNode(SphinxTransform):
 
 
 def setup(app):
-    # board_id -> (display_name, status); shared with the board pages in conf.py.
-    app.add_config_value("aurora_board_status", {}, "env", types=[dict])
+    # Provides the status shown in the "Shield Overview" sidebar.
+    app.setup_extension("aurora_maintainers")
 
     app.add_directive_to_domain("zephyr", "shield", ShieldDirective)
     app.add_transform(ConvertShieldNode)

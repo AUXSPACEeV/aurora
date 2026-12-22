@@ -8,13 +8,21 @@ Flight boards
 
 Custom Auxspace PCBs intended for use in flight.
 
-.. toctree::
-   :maxdepth: 1
+Maintained
+----------
 
-   auxspace/AUX-Core/esp32s3/doc/core65
-   auxspace/AUX-Tel/stm32wl/doc/tel65
-   auxspace/micrometer/esp32s3/doc/micrometer
-   auxspace/sensor_board_v2/doc/sensor_board_v2
+.. aurora-board-list::
+   :status: Maintained
+   :path: auxspace
+
+Deprecated
+----------
+
+Boards that are no longer actively developed.
+
+.. aurora-board-list::
+   :status: Deprecated
+   :path: auxspace
 
 Bench targets and shields
 =========================

@@ -59,7 +59,9 @@ extensions = [
     'zephyr.domain',
     'zephyr.link-roles',  # registers the zephyr_file role used by board-supported-hw
     'aurora_compat',  # must come after zephyr.domain; fixes missing config values and restores breathe's doxygengroup
+    'aurora_maintainers',  # board/shield status from MAINTAINERS.yml
     'aurora_shield',  # must come after zephyr.domain; adds the zephyr:shield directive
+    'aurora_board_list',  # aurora-board-list directive: board toctree by status
     'sphinx_simplepdf',  # WeasyPrint-based PDF builder (`make simplepdf`)
 ]
 
@@ -416,16 +418,13 @@ def _gh_link_get_url_clean(app, pagename, mode="blob"):
 
 _zd.gh_link_get_url = _gh_link_get_url_clean
 
-# Board/shield status registry: board_id -> (display_name, status_string)
-# Extend this dict when new boards or shields are added or maintenance status
-# changes.  Also consumed by the zephyr:shield directive (aurora_shield).
-# TODO: When MAINTAINERS file exists, use it as source for this map
-_AURORA_BOARD_STATUS = {
-    "core65":          ("AUX-Core-65", "Maintained"),
-    "micrometer":      ("µMETER", "Maintained"),
-    "pwr65":           ("AUX-Pwr-65", "Maintained"),
-}
-aurora_board_status = _AURORA_BOARD_STATUS
+# Board/shield maintenance status comes from aurora/MAINTAINERS.yml (Zephyr's
+# format), see _extensions/aurora_maintainers.py.  It feeds the "Status" field of
+# board pages (below) and shield pages (aurora_shield), and the grouping of the
+# board index (aurora_board_list).
+import aurora_maintainers as _am
+
+aurora_maintainers_file = str(_AURORA_BOARDS.parent / "MAINTAINERS.yml")
 
 # Patch ConvertBoardNode to ensure the Board Overview sidebar always has a
 # "Status" field.  ConvertBoardNode.apply() builds the sidebar's field_list
@@ -461,11 +460,7 @@ def _convert_board_node_with_status(self):
             raw.replace_self(_nodes.raw("", fixed, format="html"))
             break
 
-    status_text = next(
-        (status for board_id, (_, status) in _AURORA_BOARD_STATUS.items()
-         if board_id in docname),
-        "Not actively maintained",
-    )
+    status_text = _am.doc_status(env, docname)
 
     for sidebar in self.document.traverse(_nodes.sidebar):
         if "board-overview" not in sidebar.get("classes", []):
@@ -494,48 +489,7 @@ def _convert_board_node_with_status(self):
 _zd.ConvertBoardNode.apply = _convert_board_node_with_status
 
 
-def _make_boards_status_table():
-    """Build a docutils table listing every Aurora board and its status."""
-    table = _nodes.table()
-    tgroup = _nodes.tgroup(cols=2)
-    table += tgroup
-    tgroup += _nodes.colspec(colwidth=60)
-    tgroup += _nodes.colspec(colwidth=40)
-
-    thead = _nodes.thead()
-    tgroup += thead
-    hrow = _nodes.row()
-    thead += hrow
-    for header in ("Board", "Status"):
-        entry = _nodes.entry()
-        entry += _nodes.paragraph(text=header)
-        hrow += entry
-
-    tbody = _nodes.tbody()
-    tgroup += tbody
-    for _board_id, (name, status) in _AURORA_BOARD_STATUS.items():
-        row = _nodes.row()
-        tbody += row
-        for cell in (name, status):
-            entry = _nodes.entry()
-            entry += _nodes.paragraph(text=cell)
-            row += entry
-
-    return table
-
-
-def _on_doctree_resolved(app, doctree, docname):
-    """Inject the board status table at the top of the boards index page."""
-    if docname != "boards/index":
-        return
-    table = _make_boards_status_table()
-    for section in doctree.traverse(_nodes.section):
-        section.insert(1, table)
-        break
-
-
 def setup(app):
-    app.connect("doctree-resolved", _on_doctree_resolved)
     app.connect("html-page-context", _add_aurora_github_url)
 
 # -- Zephyr domain board features --------------------------------------------

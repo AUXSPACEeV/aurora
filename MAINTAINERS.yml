@@ -1,0 +1,369 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# This file contains information on who maintains what. It uses the format of
+# Zephyr's MAINTAINERS.yml and can be queried with Zephyr's get_maintainer.py:
+#
+#   ../zephyr/scripts/get_maintainer.py -m MAINTAINERS.yml path <file or dir>
+#   ../zephyr/scripts/get_maintainer.py -m MAINTAINERS.yml orphaned
+#
+# The documentation reads the status of each board and shield from here (see
+# doc/_extensions/aurora_maintainers.py):
+#
+#   maintained  -> "Maintained"
+#   obsolete    -> "Deprecated"
+#   other/none  -> "Not actively maintained"
+#
+# Within each status, the board index lists boards in the order of this file.
+#
+# File format
+# ###########
+#
+# "Area title":
+#     status:
+#         One of "maintained", "odd fixes", "unmaintained" or "obsolete".
+#         "obsolete" marks deprecated code that is superseded by something
+#         newer.
+#
+#     maintainers:
+#         List of GitHub handles of the people who maintain the area. Required
+#         for "maintained" areas.
+#
+#     collaborators:
+#         List of GitHub handles of very involved contributors.
+#
+#     description:
+#         Plain-English description of the area.
+#
+#     files:
+#         List of paths and/or glob patterns, relative to this directory. Paths
+#         to directories must end in '/'.
+#
+# See zephyr/MAINTAINERS.yml for the full list of keys.
+
+# Boards and shields
+# ##################
+
+"Board: AUX-Core-65":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    AUX-Core-65 "brain board" of the AUX-Stack (ESP32-S3)
+  files:
+    - boards/auxspace/AUX-Core/
+
+"Board: AUX-Tel-65":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    AUX-Tel-65 telemetry board of the AUX-Stack (STM32WL)
+  files:
+    - boards/auxspace/AUX-Tel/
+
+"Board: µMETER":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    µMETER minimal flight computer (ESP32-S3)
+  files:
+    - boards/auxspace/micrometer/
+
+"Board: Sensor Board V2":
+  status: obsolete
+  description: >-
+    Sensor Board V2 (RP2040/RP2350)
+  files:
+    - boards/auxspace/sensor_board_v2/
+
+"Board: Raspberry Pi Pico (bench)":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Raspberry Pi Pico bench target for testing AURORA subsystems
+  files:
+    - boards/bench/rpi_pico.md
+
+"Shield: AUX-Pwr-65":
+  status: maintained
+  maintainers:
+    - lukbau
+  description: >-
+    AUX-Pwr-65 power management board of the AUX-Stack
+  files:
+    - boards/shields/AUX-Pwr/
+
+# Applications
+# ############
+
+"Application: sensor_board":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Flight application: sensors, state machine, pyro firing and flight log
+  files:
+    - sensor_board/
+    - doc/applications/sensor_board.md
+
+"Application: abby":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Telemetry application for AUX-Tel
+  files:
+    - abby/
+    - doc/applications/abby.md
+
+# Libraries
+# #########
+
+"Library: Attitude calibration":
+  status: maintained
+  maintainers:
+    - lukbau
+  description: >-
+    IMU attitude tracking and bias calibration
+  files:
+    - lib/sensor/attitude.c
+    - include/aurora/lib/attitude.h
+    - tests/lib/attitude/
+
+"Library: Data logger":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Flight log storage and conversion
+  files:
+    - lib/data/
+    - include/aurora/lib/data_logger.h
+    - dts/bindings/flight-log-disk/
+    - tests/lib/data/
+    - tests/lib/data_disk_auto_mkfs/
+    - doc/lib/data.md
+
+"Library: Filter":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Kalman filter for apogee detection
+  files:
+    - lib/filter/
+    - include/aurora/lib/filter.h
+    - tests/lib/filter/
+    - doc/lib/filter.md
+
+"Library: Management":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - lib/mgmt/
+    - include/aurora/lib/mgmt.h
+    - tests/lib/mgmt/
+    - doc/lib/mgmt.md
+
+"Library: Notifications":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Status notifications via buzzer, LEDs and the disk LED
+  files:
+    - lib/notify/
+    - include/aurora/lib/notify.h
+    - include/aurora/lib/disk_led.h
+    - doc/lib/notify.md
+    - doc/lib/disk_led.md
+
+"Library: Pad link":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - lib/pad_link/
+    - include/aurora/lib/pad_link.h
+    - tests/lib/pad_link/
+    - doc/lib/pad_link.md
+
+"Library: Power fail":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - lib/powerfail/
+    - include/aurora/lib/powerfail.h
+    - doc/lib/powerfail.md
+
+"Library: PWM melody":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - lib/pwm_melody/
+    - include/aurora/lib/pwm_melody.h
+    - doc/lib/pwm_melody.md
+
+"Library: Sensors":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    IMU, barometer and battery voltage wrappers, and sensor simulation
+  files:
+    - lib/sensor/
+    - include/aurora/lib/imu.h
+    - include/aurora/lib/baro.h
+    - include/aurora/lib/vbat.h
+    - include/aurora/lib/sim.h
+    - doc/lib/sensors.md
+  files-exclude:
+    - lib/sensor/attitude.c
+
+"Library: State machine":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - lib/state/
+    - include/aurora/lib/state/
+    - tests/lib/state/
+    - tests/lib/state_config/
+    - tests/lib/state_retain/
+    - tests/lib/state_shell/
+    - doc/lib/state.md
+
+"Library: Telemetry":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - lib/telemetry/
+    - include/aurora/lib/telemetry.h
+    - include/aurora/lib/telemetry/
+    - dts/bindings/telemetry/
+    - dts/bindings/hc12/
+    - tests/lib/telemetry/
+    - doc/lib/telemetry.md
+
+"Library: Watchdog":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - lib/watchdog/
+    - include/aurora/lib/watchdog.h
+    - doc/lib/watchdog.md
+
+# Drivers
+# #######
+
+"Driver: Pyro":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Pyrotechnic ignition driver
+  files:
+    - drivers/pyro/
+    - include/aurora/drivers/pyro.h
+    - dts/bindings/pyro/
+    - doc/drivers/pyro.md
+
+# Tools
+# #####
+
+"Tools":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Host tools for flashing, logs, simulation and flight data analysis
+  files:
+    - tools/
+    - doc/tools/
+  files-exclude:
+    - tools/flight_log_gui.py
+    - doc/tools/flight_log_gui.md
+
+"Tools: Flight log GUI":
+  status: maintained
+  maintainers:
+    - lukbau
+  files:
+    - tools/flight_log_gui.py
+    - doc/tools/flight_log_gui.md
+
+# Project
+# #######
+
+"Documentation":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - doc/
+    - boards/index.rst
+    - boards/bench/index.rst
+    - boards/shields/index.rst
+    - README.md
+
+"Flight logs":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Recorded flight data and plots
+  files:
+    - flight_logs/
+
+"Build system":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    Zephyr module, west manifest, top-level CMake/Kconfig and shared bindings
+  files:
+    - CMakeLists.txt
+    - Kconfig
+    - lib/CMakeLists.txt
+    - lib/Kconfig
+    - drivers/CMakeLists.txt
+    - drivers/Kconfig
+    - dts/bindings/
+    - include/auxspace/dt-bindings/
+    - zephyr/
+    - west.yml
+
+"CI and container":
+  status: maintained
+  maintainers:
+    - maxistephan
+  description: >-
+    GitHub workflows, development container and helper scripts
+  files:
+    - .github/
+    - container/
+    - scripts/
+    - run.sh
+    - install.sh
+
+"Project files":
+  status: maintained
+  maintainers:
+    - maxistephan
+  files:
+    - MAINTAINERS.yml
+    - CONTRIBUTING.md
+    - CODE_OF_CONDUCT.md
+    - SECURITY.md
+    - LICENSE
+    - .editorconfig
+    - .gitattributes
+    - .gitignore
