@@ -174,10 +174,19 @@ west twister -T tests -v --inline-logs
 
 Do not use `sudo` with either script. Run `./run.sh clean` when you switch between native and container builds.
 
-If you change `run.sh`, `install.sh`, or a script in `scripts/` or `container/`, check it with [ShellCheck](https://www.shellcheck.net/):
+Check your changes with the linters before you open a pull request. CI runs the same checks. See [Static Analysis](https://aurora.auxspace.de/static_analysis.html) for details:
 
 ```bash
-shellcheck -x run.sh install.sh scripts/lib/*.sh container/entrypoint
+pip install -r scripts/requirements-lint.txt
+
+# Format the lines you changed
+scripts/lint.sh --fix format
+
+# clang-format, cppcheck, ShellCheck and ruff
+scripts/lint.sh
+
+# clang-tidy and the GCC analyzer, takes about two minutes
+scripts/analyze.sh
 ```
 
 ### Improving The Documentation

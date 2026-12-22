@@ -1,0 +1,77 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Lint
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [format, cppcheck, shellcheck, ruff]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # 'format' needs the history to find the changed lines
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: pip install -r scripts/requirements-lint.txt
+
+      - name: Run ${{ matrix.check }}
+        env:
+          LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHECK: ${{ matrix.check }}
+        run: scripts/lint.sh "$CHECK"
+
+  analyze:
+    name: clang-tidy and GCC analyzer
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: aurora
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Zephyr project
+        uses: zephyrproject-rtos/action-zephyr-setup@v1
+        with:
+          app-path: aurora
+          toolchains: arm-zephyr-eabi:x86_64-zephyr-elf:xtensa-espressif_esp32s3_zephyr-elf
+          ccache-cache-key: ubuntu-22.04-analyze
+
+      - name: Fetch West Blobs
+        run: |
+          west blobs fetch
+
+      - name: Install tools
+        working-directory: aurora
+        run: pip install -r scripts/requirements-lint.txt
+
+      - name: Analyze
+        working-directory: aurora
+        run: scripts/analyze.sh

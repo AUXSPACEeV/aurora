@@ -145,7 +145,7 @@ class BoardSupportedHardwareDirective(SphinxDirective):
         note = nodes.note()
         para = nodes.paragraph()
         para += nodes.Text(
-            f"The supported hardware features for the "
+            "The supported hardware features for the "
         )
         para += nodes.literal(text=board_name)
         para += nodes.Text(

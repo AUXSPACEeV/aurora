@@ -20,6 +20,7 @@ Closes #
 How was this tested? Which boards / targets were used?
 
 - [ ] `west twister -T tests -v --inline-logs` passes
+- [ ] `scripts/lint.sh` and `scripts/analyze.sh` pass
 - [ ] Tested on hardware: <!-- board name -->
 - [ ] Docs build without warnings: `cd doc && make html`
 

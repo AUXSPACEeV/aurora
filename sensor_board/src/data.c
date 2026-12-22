@@ -80,7 +80,8 @@ static __printf_like(2, 3) void meta_printf(size_t *off, const char *fmt, ...)
  */
 static void meta_number(size_t *off, double x)
 {
-	struct sensor_value sv;
+	/* Stays 0 if x is out of range */
+	struct sensor_value sv = {0};
 
 	sensor_value_from_double(&sv, x);
 	meta_printf(off, "%s%d.%06d", (sv.val1 < 0 || sv.val2 < 0) ? "-" : "",

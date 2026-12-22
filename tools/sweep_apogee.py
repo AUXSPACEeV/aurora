@@ -55,7 +55,7 @@ for q_vel, r_meas, debounce in grid:
 
 valid_results = [r for r in results if r[6]]
 valid_results.sort(key=lambda r: r[5])
-print(f"\nTop 15 configs (lowest worst-case lag, no early fires):")
+print("\nTop 15 configs (lowest worst-case lag, no early fires):")
 print(f"{'q_vel':>6} {'r':>5} {'kσ':>5} {'db':>3} "
       f"{'f1_Δ':>7} {'f2_Δ':>7} {'worst':>7}")
 for q_vel, r_meas, debounce, f1, f2, worst, _ in valid_results[:15]:

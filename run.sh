@@ -88,7 +88,7 @@ function clean() {
     local dir="${AURORA_APPLICATION_DIR:?}"
 
     log_info "Cleaning $dir ..."
-    rm -rf "$dir/build" "$dir/.cache" "$dir"/twister-out*
+    rm -rf "$dir/build" "$dir/build-analyze" "$dir/.cache" "$dir"/twister-out*
 }
 
 ################################################################################

@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Run by scripts/analyze.sh. Only checks for likely bugs are enabled. The style
+# is checked by clang-format.
+#
+# Disabled checks:
+#   - DeprecatedOrUnsafeBufferHandling wants memcpy_s() and friends, which
+#     Zephyr does not have.
+#   - unchecked-string-to-number-conversion wants strtol() instead of atoi(). The
+#     shell commands check the range of the result, and 0 is never valid.
+#   - The others mostly report Zephyr's own macros, or normal embedded code.
+---
+Checks: >-
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  -bugprone-branch-clone,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-macro-parentheses,
+  -bugprone-narrowing-conversions,
+  -bugprone-signed-bitwise,
+  -bugprone-tagged-union-member-count,
+  -bugprone-unchecked-string-to-number-conversion,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling

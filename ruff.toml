@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+
+line-length = 100
+target-version = "py310"
+
+[lint]
+select = [
+    "E4", # imports
+    "E7", # statements
+    "E9", # syntax errors
+    "F",  # pyflakes
+]
+
+[lint.per-file-ignores]
+# Imports the extensions after changing sys.path
+"doc/conf.py" = ["E402"]

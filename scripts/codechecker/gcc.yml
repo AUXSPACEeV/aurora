@@ -1,0 +1,11 @@
+# CodeChecker options for the ESP32-S3 builds, as clang does not support Xtensa.
+# The GCC checkers are disabled by default.
+analyze:
+  - --analyzers=gcc
+  - --enable=gcc-analyzer
+  # Firmware uses infinite loops to wait for a reset
+  - --disable=gcc-analyzer-infinite-loop
+  # Not bugs, but notes that GCC did not analyze every path through a function
+  - --disable=gcc-analyzer-symbol-too-complex
+  - --disable=gcc-analyzer-too-complex
+  - --analyzer-config=gcc:cc-verbatim-args-file=scripts/codechecker/gcc-args.txt

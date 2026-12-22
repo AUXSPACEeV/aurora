@@ -364,6 +364,9 @@
     - CODE_OF_CONDUCT.md
     - SECURITY.md
     - LICENSE
+    - .clang-format
+    - .clang-tidy
     - .editorconfig
     - .gitattributes
     - .gitignore
+    - ruff.toml

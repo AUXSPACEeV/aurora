@@ -200,6 +200,8 @@ static int write_quoted(struct csv_ctx *ctx, const char *text)
 
 		rc = write_all(ctx, text, len);
 		text += len;
+		/* strcspn() stops at the terminator at the latest */
+		/* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound) */
 		if (rc == 0 && *text == '"') {
 			rc = write_all(ctx, "\"\"", 2);
 			text++;

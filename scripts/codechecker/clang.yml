@@ -1,0 +1,5 @@
+# CodeChecker options for the builds that clang supports.
+# The checks are configured in .clang-tidy.
+analyze:
+  - --analyzers=clang-tidy
+  - --analyzer-config=clang-tidy:take-config-from-directory=true

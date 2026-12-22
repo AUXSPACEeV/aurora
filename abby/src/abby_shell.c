@@ -103,6 +103,7 @@ static int cmd_test(const struct shell *sh, size_t argc, char **argv)
 	 */
 	size_t len = telemetry_wire_finalise(
 		frame, sizeof(frame), AURORA_TELEMETRY_WIRE_TYPE_SM_UPDATE,
+		/* cppcheck-suppress uninitvar ; only payload_len bytes are read */
 		payload, payload_len);
 
 	if (len == 0) {
