@@ -56,12 +56,14 @@ jobs:
           ccache-cache-key: ubuntu-22.04-abby
 
       - name: MCUboot development signing key
-        # Same development key as build.yml, NOT the production key. The job
-        # fails if the secret is missing (e.g. pull requests from forks).
+        # Same development key as build.yml, NOT the production key. Forks use
+        # the MCUboot sample key.
         id: key
         uses: ./aurora/.github/actions/mcuboot-signing-key
         with:
           key: ${{ secrets.MCUBOOT_DEV_SIGNING_KEY }}
+          # true in forks and for pull requests from forks
+          allow-sample-key: ${{ (github.event.pull_request.head.repo.full_name || github.repository) != 'AUXSPACEeV/aurora' }}
 
       - name: Build abby
         working-directory: aurora

@@ -47,12 +47,14 @@ jobs:
 
       - name: MCUboot development signing key
         # Secret of the repository, NOT the production key of the release
-        # workflow. The job fails if it is missing (e.g. pull requests from
-        # forks cannot read secrets), so CI never signs with the sample key.
+        # workflow. Forks cannot read it and use the MCUboot sample key. In
+        # this repository the job fails if the secret is missing.
         id: key
         uses: ./aurora/.github/actions/mcuboot-signing-key
         with:
           key: ${{ secrets.MCUBOOT_DEV_SIGNING_KEY }}
+          # true in forks and for pull requests from forks
+          allow-sample-key: ${{ (github.event.pull_request.head.repo.full_name || github.repository) != 'AUXSPACEeV/aurora' }}
 
       - name: Build firmware
         working-directory: aurora
