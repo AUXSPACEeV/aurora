@@ -4,9 +4,8 @@
 name: MCUboot signing key
 description: >-
   Writes a base64 encoded PEM key (passed in by the calling workflow, usually
-  from a secret) to a private temporary file. Fails if the key is empty, so
-  that CI never signs with the public MCUboot sample key. Delete the file
-  afterwards.
+  from a secret) to a private temporary file. Fails if the key is empty, unless
+  allow-sample-key is set. Delete the file afterwards.
 
 inputs:
   key:
@@ -17,6 +16,12 @@ inputs:
     description: File name below RUNNER_TEMP.
     required: false
     default: mcuboot-signing.pem
+  allow-sample-key:
+    description: >-
+      Set to "true" to use the public MCUboot sample key if the key is empty.
+      Only for builds of forks, which cannot read the secrets.
+    required: false
+    default: "false"
 
 outputs:
   file:
@@ -31,7 +36,12 @@ runs:
       env:
         KEY_B64: ${{ inputs.key }}
         KEY_FILE: ${{ runner.temp }}/${{ inputs.name }}
+        ALLOW_SAMPLE_KEY: ${{ inputs.allow-sample-key }}
       run: |
+        if [ -z "${KEY_B64}" ] && [ "${ALLOW_SAMPLE_KEY}" = "true" ]; then
+          echo "::warning::signing with the public MCUboot sample key, do not use these images on flight hardware"
+          KEY_B64="$(base64 -w0 bootloader/mcuboot/root-ec-p256.pem)"
+        fi
         if [ -z "${KEY_B64}" ]; then
           echo "::error::no MCUboot signing key was given, is the secret set?"
           exit 1
