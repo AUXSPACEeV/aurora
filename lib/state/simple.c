@@ -221,7 +221,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 			} else if (!in->log_ready) {
 				/* Arm conditions are met but the flight log is
 				 * offline.  Refuse to arm so the vehicle never
-				 * flies (or fires pyros) without recording, and
+				 * flies (or fires recovery) without recording, and
 				 * surface it through the error path so the
 				 * operator gets an unmissable field indication
 				 * (LED/buzzer via the app error callback).
@@ -229,7 +229,7 @@ void sm_backend_step(const struct sm_inputs *in, double previous_altitude)
 				sm_event(SM_EV_ARM_REFUSED_OFFLINE);
 				sm_do_error_handling(SM_ERR_LOG_OFFLINE);
 			} else if (in->calibrated) {
-				/* Pyros only go live once calibration has
+				/* Recovery only goes live once calibration has
 				 * actually finished. Calibration itself runs
 				 * continuously while IDLE (see main.c); this
 				 * just waits for it.

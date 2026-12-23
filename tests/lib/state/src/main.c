@@ -204,7 +204,7 @@ ZTEST(simple_state_tests, test_state_idle)
  *
  * With arm and orientation both satisfied but log_ready = 0, the machine
  * must go to SM_ERROR with reason SM_ERR_LOG_OFFLINE.  The vehicle must
- * never fly (or fire pyros) a mission it cannot record, and the failure
+ * never fly (or fire recovery devices) a mission it cannot record, and the failure
  * must be surfaced through the error callback (LED/buzzer in the app)
  * rather than silently staying in IDLE.  While the callback reports the
  * error as unmitigated the state holds; disarming releases it to IDLE,
@@ -484,7 +484,7 @@ ZTEST(simple_state_tests, test_idle_aborts_to_error_when_log_drops_while_waiting
 /**
  * @brief IDLE only advances to ARMED once in->calibrated is set.
  *
- * Pyros must not go live until attitude calibration has actually
+ * Recovery must not go live until attitude calibration has actually
  * finished, so the state machine must stay in IDLE across repeated
  * updates -- even with arm conditions otherwise met -- until the
  * caller reports calibrated = 1.

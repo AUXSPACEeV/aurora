@@ -42,16 +42,16 @@
 #include <zephyr/logging/log_ctrl.h>
 #endif /* CONFIG_AURORA_SIM_AUTOTEST */
 
-#if defined(CONFIG_PYRO)
-#include <aurora/drivers/pyro.h>
-/* Build-time dependency: the state machine fires a pyro device selected via the
+#if defined(CONFIG_RECOVERY)
+#include <aurora/drivers/recovery.h>
+/* Build-time dependency: the state machine fires a recovery device selected via the
  * 'auxspace,pyro' chosen node. */
 #if !DT_HAS_CHOSEN(auxspace_pyro)
-#error "CONFIG_PYRO requires DT chosen 'auxspace,pyro' to point at a pyro device node."
+#error "CONFIG_RECOVERY requires DT chosen 'auxspace,pyro' to point at a recovery device node."
 #endif
 BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_CHOSEN(auxspace_pyro), okay),
 	     "the 'auxspace,pyro' chosen node must have status \"okay\"");
-#endif /* CONFIG_PYRO */
+#endif /* CONFIG_RECOVERY */
 
 #if defined (CONFIG_HACCEL)
 #if !DT_HAS_CHOSEN(auxspace_haccel)
@@ -483,32 +483,32 @@ static void handle_imu(const struct imu_data *imu_data)
 #endif /* CONFIG_IMU */
 
 /**
- * @brief Handles pyrotechnic channel actions based on flight state transitions.
+ * @brief Handles recovery channel actions based on flight state transitions.
  *
  * Checks if a state change occurred, and triggers, arms, charges, or disarms
- * the pyro channels accordingly. Tracks the internal pyro subsystem state
+ * the recovery channels accordingly. Tracks the internal recovery subsystem state
  * to avoid redundant hardware calls.
  *
  * @param[in]     state      The current state of the flight state machine.
- * @param[in,out] pyro_state Pointer to the previously processed pyro state.
- * @param[in]     pyro0      Pointer to the Zephyr device structure for the pyro hardware.
+ * @param[in,out] recovery_state Pointer to the previously processed recovery state.
+ * @param[in]     recovery0      Pointer to the Zephyr device structure for the recovery hardware.
  */
-static void handle_pyro(enum sm_state state, enum sm_state *pyro_state, const struct device *pyro0)
+static void handle_recovery(enum sm_state state, enum sm_state *recovery_state, const struct device *recovery0)
 {
-#if defined(CONFIG_PYRO)
-if (state == *pyro_state)
+#if defined(CONFIG_RECOVERY)
+if (state == *recovery_state)
 return;
 
-#define PYRO_ACT(fn, ch, past, action)                                                                                 \
+#define RECOVERY_ACT(fn, ch, past, action)                                                                                 \
 do {                                                                                                               \
-	if (fn(pyro0, ch))                                                                                             \
-	LOG_ERR("Failed to " action " pyro0 channel " #ch);                                                        \
+	if (fn(recovery0, ch))                                                                                             \
+	LOG_ERR("Failed to " action " recovery0 channel " #ch);                                                        \
 	else                                                                                                           \
-	LOG_INF(past " pyro0 channel " #ch);                                                                       \
+	LOG_INF(past " recovery0 channel " #ch);                                                                       \
 } while (0)
 
 switch (state) {
-	/* Calibration runs in the background while IDLE, but pyros must not
+	/* Calibration runs in the background while IDLE, but recovery must not
 	* go live until SM_ARMED; SM_ERROR is only ever held pre-flight
 	* (arming interlock). Keep the channels safe in both, explicit
 	* rather than relying on the default no-op case, for auditability
@@ -517,29 +517,29 @@ switch (state) {
 	case SM_IDLE:
 	case SM_ERROR:
 	case SM_LANDED:
-		PYRO_ACT(pyro_disarm, 0, "Disarmed", "disarm");
-		PYRO_ACT(pyro_disarm, 1, "Disarmed", "disarm");
+		RECOVERY_ACT(recovery_disarm, 0, "Disarmed", "disarm");
+		RECOVERY_ACT(recovery_disarm, 1, "Disarmed", "disarm");
 		break;
 	case SM_ARMED:
-		PYRO_ACT(pyro_arm, 0, "Armed", "arm");
-		PYRO_ACT(pyro_arm, 1, "Armed", "arm");
+		RECOVERY_ACT(recovery_arm, 0, "Armed", "arm");
+		RECOVERY_ACT(recovery_arm, 1, "Armed", "arm");
 		break;
 	case SM_APOGEE:
-		PYRO_ACT(pyro_trigger_channel, 0, "Triggered", "trigger");
+		RECOVERY_ACT(recovery_trigger_channel, 0, "Triggered", "trigger");
 			/* Capacitors are empty after trigger. Recharge! */
-		PYRO_ACT(pyro_charge_channel, 1, "Charging", "charge");
+		RECOVERY_ACT(recovery_charge_channel, 1, "Charging", "charge");
 		break;
 	case SM_MAIN:
-		PYRO_ACT(pyro_trigger_channel, 1, "Triggered", "trigger");
+		RECOVERY_ACT(recovery_trigger_channel, 1, "Triggered", "trigger");
 			/* Capacitors are empty after trigger. Recharge! */
-		PYRO_ACT(pyro_charge_channel, 1, "Recharging", "recharge");
+		RECOVERY_ACT(recovery_charge_channel, 1, "Recharging", "recharge");
 		break;
-	case SM_REDUNDANT: PYRO_ACT(pyro_trigger_channel, 1, "Re-triggered", "re-trigger"); break;
+	case SM_REDUNDANT: RECOVERY_ACT(recovery_trigger_channel, 1, "Re-triggered", "re-trigger"); break;
 	default: break;
 	}
-#undef PYRO_ACT
-	*pyro_state = state;
-#endif /* CONFIG_PYRO */
+#undef RECOVERY
+	*recovery_state = state;
+#endif /* CONFIG_RECOVERY */
 }
 
 static void handle_state_transition(enum sm_state prev_state, enum sm_state state)
@@ -640,18 +640,18 @@ void state_machine_task(void *, void *, void *)
 	attitude_init(&attitude_state);
 #endif /* CONFIG_IMU */
 
-#if defined(CONFIG_PYRO)
-	const struct device *pyro0 = DEVICE_DT_GET(DT_CHOSEN(auxspace_pyro));
-	enum sm_state pyro_state = SM_IDLE;
+#if defined(CONFIG_RECOVERY)
+	const struct device *recovery0 = DEVICE_DT_GET(DT_CHOSEN(auxspace_pyro));
+	enum sm_state recovery_state = SM_IDLE;
 
-	while (!device_is_ready(pyro0)) {
-		LOG_ERR("Pyro device %s is not ready, trying again ...", pyro0->name);
+	while (!device_is_ready(recovery0)) {
+		LOG_ERR("recovery_ device %s is not ready, trying again ...", recovery0->name);
 		k_sleep(K_SECONDS(1));
 	}
 #else
-	const struct device *pyro0 = NULL;
-	enum sm_state pyro_state = SM_IDLE;
-#endif /* CONFIG_PYRO */
+	const struct device *recovery0 = NULL;
+	enum sm_state recovery_state = SM_IDLE;
+#endif /* CONFIG_RECOVERY */
 
 	sensors_init();
 
@@ -679,7 +679,7 @@ void state_machine_task(void *, void *, void *)
 	 * transitions and therefore still believe the vehicle is IDLE after a
 	 * silent restore.
 	 *
-	 * Only SM_ARMED is ever restored.  handle_pyro() is not needed here: it
+	 * Only SM_ARMED is ever restored.  handle_recovery() is not needed here: it
 	 * starts out in SM_IDLE, so the first pass of the loop sees the change
 	 * to SM_ARMED and arms the channels.
 	 */
@@ -826,7 +826,7 @@ void state_machine_task(void *, void *, void *)
 			baro_ready = false;
 			imu_ready = false;
 
-			handle_pyro(state, &pyro_state, pyro0);
+			handle_recovery(state, &recovery_state, recovery0);
 		}
 
 #if defined(STATUS_HEARTBEAT)

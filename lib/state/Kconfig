@@ -21,7 +21,7 @@ choice AURORA_STATE_MACHINE_TYPE
 config SIMPLE_STATE
 	bool "Simple State machine"
 	help
-		Simple State machine with apogee detection, single pyro ignition
+		Simple State machine with apogee detection, single recovery ignition
 		and basic safety features.
 		Ideal for small form factor boards and rockets.
 
@@ -172,10 +172,10 @@ config BURNOUT_ACCELERATION
 		Acceleration threshold in m/s^2 for burnout detection.
 
 config MAIN_DESCENT_HEIGHT
-	int "Main PYRO event height threshold"
+	int "Main RECOVERY event height threshold"
 	default 200
 	help
-		Descent height threshold in meters for MAIN Pyro event.
+		Descent height threshold in meters for MAIN Recovery event.
 
 config LANDING_VELOCITY
 	int "Velocity threshold for landing detection"
@@ -234,7 +234,7 @@ config MAIN_TIMEOUT_MS
 	int "Main to REDUNDANT duration"
 	default 2000
 	help
-		Time after which the redundand pyro channel is fired after MAIN in
+		Time after which the redundand recovery channel is fired after MAIN in
 		milliseconds.
 
 config REDUNDANT_TIMEOUT_MS

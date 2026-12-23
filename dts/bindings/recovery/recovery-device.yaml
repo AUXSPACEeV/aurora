@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Auxspace e.V.
 # SPDX-License-Identifier: Apache-2.0
 
-description: Common device helper for pyros.
+description: Common device helper for recovery.
 
 include: base.yaml
 
@@ -35,7 +35,7 @@ properties:
   cap-gpios:
     type: phandle-array
     description: |
-      An array of GPIOs that charge the pyro capacitor.
+      An array of GPIOs that charge the recovery capacitor.
       If cap-gpios are defined, every entry in the
       array corresponds to an entry in trigger-gpios.
 
@@ -44,7 +44,7 @@ properties:
     specifier-space: io-channel
     description: |
       An array of ADCs to get the charge of a capacitor
-      of a pyro channel.
+      of a recovery channel.
       If capv-adcs are defined, every entry in the
       array corresponds to an entry in trigger-gpios.
 
@@ -60,7 +60,7 @@ properties:
     type: phandle-array
     specifier-space: io-channel
     description: |
-      An array of ADCs to get a pyro channel's health.
+      An array of ADCs to get a recovery channel's health.
       If sense-adcs are defined, every entry in the
       array corresponds to an entry in trigger-gpios.
 

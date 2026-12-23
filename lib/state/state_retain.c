@@ -115,7 +115,7 @@ void sm_retain_save(enum sm_state state)
 {
 	if (state == SM_ERROR) {
 		/* A latched fault must not be resumed, and neither must the
-		 * state before it: ARMED -> ERROR disarms the pyros, and
+		 * state before it: ARMED -> ERROR disarms the recovery, and
 		 * restoring SM_ARMED would arm them again while somebody may
 		 * be on the way to check the error.
 		 */
@@ -225,9 +225,9 @@ int sm_retain_restore(enum sm_state *out)
 	}
 
 	/* A flight cannot be resumed safely: the ground reference, the filter,
-	 * the timers and the pyro channels are all lost.  Every state is still
+	 * the timers and the recovery channels are all lost.  Every state is still
 	 * saved in flight, because the record would otherwise keep saying
-	 * SM_ARMED, and the pyros would be armed in the air.
+	 * SM_ARMED, and the recovery devices would be armed in the air.
 	 */
 	if (!sm_backend_state_on_pad(state)) {
 		LOG_WRN("watchdog reset in %s, not on the pad; staying in IDLE",

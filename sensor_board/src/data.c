@@ -48,7 +48,7 @@ K_THREAD_DEFINE(converter_thread, CONFIG_DATA_LOGGER_CONVERTER_STACK_SIZE, conve
  * Feeds log_flight_log_online() so the state machine drops back from ARMED
  * to IDLE instead of sitting armed without a recording.  Deliberately never
  * cleared: clearing it on disarm would let the unchanged inputs re-arm
- * immediately and oscillate the pyro channels.
+ * immediately and oscillate the recovery channels.
  */
 static atomic_t flight_recording_failed = ATOMIC_INIT(0);
 

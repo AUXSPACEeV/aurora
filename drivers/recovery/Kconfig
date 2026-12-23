@@ -1,0 +1,33 @@
+# Copyright (c) 2026 Auxspace e.V.
+# SPDX-License-Identifier: Apache-2.0
+
+
+menuconfig RECOVERY
+	bool "Recovery drivers"
+	default n
+	help
+	  Enable driver for recovery modules.
+
+if RECOVERY
+
+module = RECOVERY
+module-str = RECOVERY
+source "subsys/logging/Kconfig.template.log_config"
+
+config RECOVERY_INIT_PRIORITY
+	int "RECOVERY init priority"
+	default 80
+	depends on RECOVERY
+
+config RECOVERY_SHELL
+	bool "RECOVERY shell commands"
+	default y
+	depends on SHELL
+	help
+	  Enable shell commands for recovery devices.
+
+menu "Auxspace Recovery Drivers"
+rsource "auxspaceev/Kconfig"
+endmenu
+
+endif # RECOVERY

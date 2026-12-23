@@ -3,4 +3,4 @@
 
 add_subdirectory(auxspaceev)
 
-zephyr_library_sources_ifdef(CONFIG_PYRO_SHELL pyro_shell.c)
+zephyr_library_sources_ifdef(CONFIG_RECOVERY_SHELL recovery_shell.c)

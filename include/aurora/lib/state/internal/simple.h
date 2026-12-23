@@ -32,7 +32,7 @@
  */
 enum sm_state {
 	SM_IDLE = 0,	/**< System idle and unarmed, awaiting arm conditions. */
-	SM_ARMED,		/**< Calibrated, pyros live, monitoring for liftoff start. */
+	SM_ARMED,		/**< Calibrated, recovery live, monitoring for liftoff start. */
 	SM_BOOST,		/**< Acceleration confirmed. */
 	SM_BURNOUT,		/**< Motor burnout. */
 	SM_APOGEE,		/**< Apogee detected. */

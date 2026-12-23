@@ -198,7 +198,7 @@ ZTEST(state_retain, test_liftoff_replaces_armed)
 }
 
 /**
- * ARMED -> ERROR disarms the pyros, and someone may be on the way to the
+ * ARMED -> ERROR disarms the recovery, and someone may be on the way to the
  * rocket. A reset must not arm it again.
  */
 ZTEST(state_retain, test_error_while_armed_is_not_restored)

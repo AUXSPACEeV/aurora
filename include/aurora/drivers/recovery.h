@@ -14,7 +14,7 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>
- 
+
 /**
  * @defgroup drivers_pyro Pyro drivers
  * @ingroup drivers
@@ -34,7 +34,7 @@
  */
 
 /** @brief Pyro driver class operations. */
-__subsystem struct pyro_driver_api {
+__subsystem struct recovery_driver_api {
 	int (*arm)(const struct device *dev, uint32_t channel);          /**< Arm channel. */
 	int (*disarm)(const struct device *dev, uint32_t channel);       /**< Disarm channel. */
 	int (*secure)(const struct device *dev, uint32_t channel);       /**< Secure channel. */
@@ -70,7 +70,7 @@ __subsystem struct pyro_driver_api {
  * @param api_ptr Provides an initial pointer to the API function struct used
  * by the driver. Can be NULL.
  */
-#define PYRO_DEVICE_DT_DEFINE(node_id, init_fn, pm_device,		\
+#define RECOVERY_DEVICE_DT_DEFINE(node_id, init_fn, pm_device,		\
 			      data_ptr, cfg_ptr, level, prio,		\
 			      api_ptr, ...)				\
 	DEVICE_DT_DEFINE(node_id, init_fn, pm_device,		\
@@ -86,8 +86,8 @@ __subsystem struct pyro_driver_api {
  *
  * @param ... other parameters as expected by PYRO_DEVICE_DT_DEFINE().
  */
-#define PYRO_DEVICE_DT_INST_DEFINE(inst, ...)				\
-	PYRO_DEVICE_DT_DEFINE(DT_DRV_INST(inst), __VA_ARGS__)
+#define RECOVERY_DEVICE_DT_INST_DEFINE(inst, ...)				\
+	RECOVERY_DEVICE_DT_DEFINE(DT_DRV_INST(inst), __VA_ARGS__)
 
 /**
  * @brief Arm a pyro channel.
@@ -98,13 +98,13 @@ __subsystem struct pyro_driver_api {
  * @retval 0 if successful.
  * @retval -errno Other negative errno code on failure.
  */
-__syscall int pyro_arm(const struct device *dev, uint32_t channel);
+__syscall int recovery_arm(const struct device *dev, uint32_t channel);
 
-static inline int z_impl_pyro_arm(const struct device *dev, uint32_t channel)
+static inline int z_impl_recovery_arm(const struct device *dev, uint32_t channel)
 {
-__ASSERT_NO_MSG(DEVICE_API_IS(pyro, dev));
+__ASSERT_NO_MSG(DEVICE_API_IS(recovery, dev));
 
-return DEVICE_API_GET(pyro, dev)->arm(dev, channel);
+return DEVICE_API_GET(recovery, dev)->arm(dev, channel);
 }
 
 /**
@@ -116,13 +116,13 @@ return DEVICE_API_GET(pyro, dev)->arm(dev, channel);
  * @retval 0 if successful.
  * @retval -errno Other negative errno code on failure.
  */
-__syscall int pyro_disarm(const struct device *dev, uint32_t channel);
+__syscall int recovery_disarm(const struct device *dev, uint32_t channel);
 
-static inline int z_impl_pyro_disarm(const struct device *dev, uint32_t channel)
+static inline int z_impl_recovery_disarm(const struct device *dev, uint32_t channel)
 {
-__ASSERT_NO_MSG(DEVICE_API_IS(pyro, dev));
+__ASSERT_NO_MSG(DEVICE_API_IS(recovery, dev));
 
-return DEVICE_API_GET(pyro, dev)->disarm(dev, channel);
+return DEVICE_API_GET(recovery, dev)->disarm(dev, channel);
 }
 
 /**
@@ -134,13 +134,13 @@ return DEVICE_API_GET(pyro, dev)->disarm(dev, channel);
  * @retval 0 if successful.
  * @retval -errno Other negative errno code on failure.
  */
- __syscall int pyro_secure(const struct device *dev, uint32_t channel);
+ __syscall int recovery_secure(const struct device *dev, uint32_t channel);
 
- static inline int z_impl_pyro_secure(const struct device *dev, uint32_t channel)
+ static inline int z_impl_recovery_secure(const struct device *dev, uint32_t channel)
  {
- __ASSERT_NO_MSG(DEVICE_API_IS(pyro, dev));
- 
- return DEVICE_API_GET(pyro, dev)->secure(dev, channel);
+ __ASSERT_NO_MSG(DEVICE_API_IS(recovery, dev));
+
+ return DEVICE_API_GET(recovery, dev)->secure(dev, channel);
  }
 
 /**
@@ -153,14 +153,14 @@ return DEVICE_API_GET(pyro, dev)->disarm(dev, channel);
  * @retval -EINVAL if @p channel can not be set.
  * @retval -errno Other negative errno code on failure.
  */
- __syscall int pyro_trigger_channel(const struct device *dev, uint32_t channel);
+ __syscall int recovery_trigger_channel(const struct device *dev, uint32_t channel);
 
-static inline int z_impl_pyro_trigger_channel(const struct device *dev,
+static inline int z_impl_recovery_trigger_channel(const struct device *dev,
 					      uint32_t channel)
 {
-__ASSERT_NO_MSG(DEVICE_API_IS(pyro, dev));
+__ASSERT_NO_MSG(DEVICE_API_IS(recovery, dev));
 
-return DEVICE_API_GET(pyro, dev)->trigger(dev, channel);
+return DEVICE_API_GET(recovery, dev)->trigger(dev, channel);
 }
 
 /**
@@ -173,14 +173,14 @@ return DEVICE_API_GET(pyro, dev)->trigger(dev, channel);
  * @retval -EINVAL if @p channel can not be set.
  * @retval -errno Other negative errno code on failure.
  */
-__syscall int pyro_charge_channel(const struct device *dev, uint32_t channel);
+__syscall int recovery_charge_channel(const struct device *dev, uint32_t channel);
 
-static inline int z_impl_pyro_charge_channel(const struct device *dev,
+static inline int z_impl_recovery_charge_channel(const struct device *dev,
 					     uint32_t channel)
 {
-__ASSERT_NO_MSG(DEVICE_API_IS(pyro, dev));
+__ASSERT_NO_MSG(DEVICE_API_IS(recovery, dev));
 
-return DEVICE_API_GET(pyro, dev)->charge(dev, channel);
+return DEVICE_API_GET(recovery, dev)->charge(dev, channel);
 }
 
 /**
@@ -194,15 +194,15 @@ return DEVICE_API_GET(pyro, dev)->charge(dev, channel);
  * @retval -EINVAL if @p channel is invalid.
  * @retval -errno Other negative errno code on failure.
  */
-__syscall int pyro_sense_channel(const struct device *dev, uint32_t channel,
+__syscall int recovery_sense_channel(const struct device *dev, uint32_t channel,
 				uint32_t *val);
 
-static inline int z_impl_pyro_sense_channel(const struct device *dev,
+static inline int z_impl_recovery_sense_channel(const struct device *dev,
 					   uint32_t channel, uint32_t *val)
 {
-__ASSERT_NO_MSG(DEVICE_API_IS(pyro, dev));
+__ASSERT_NO_MSG(DEVICE_API_IS(recovery, dev));
 
-return DEVICE_API_GET(pyro, dev)->sense(dev, channel, val);
+return DEVICE_API_GET(recovery, dev)->sense(dev, channel, val);
 }
 
 /**
@@ -216,15 +216,15 @@ return DEVICE_API_GET(pyro, dev)->sense(dev, channel, val);
  * @retval -EINVAL if @p channel is invalid.
  * @retval -errno Other negative errno code on failure.
  */
- __syscall int pyro_read_cap_channel(const struct device *dev, uint32_t channel,
+ __syscall int recovery_read_cap_channel(const struct device *dev, uint32_t channel,
 	uint32_t *val);
 
-static inline int z_impl_pyro_read_cap_channel(const struct device *dev,
+static inline int z_impl_recovery_read_cap_channel(const struct device *dev,
 		   uint32_t channel, uint32_t *val)
 {
-__ASSERT_NO_MSG(DEVICE_API_IS(pyro, dev));
+__ASSERT_NO_MSG(DEVICE_API_IS(recovery, dev));
 
-return DEVICE_API_GET(pyro, dev)->read_cap(dev, channel, val);
+return DEVICE_API_GET(recovery, dev)->read_cap(dev, channel, val);
 }
 
 /**
@@ -235,16 +235,16 @@ return DEVICE_API_GET(pyro, dev)->read_cap(dev, channel, val);
  * @return Number of channels on success.
  * @retval -errno Negative errno code on failure.
  */
- __syscall int pyro_get_nchannels(const struct device *dev);
+ __syscall int recovery_get_nchannels(const struct device *dev);
 
-static inline int z_impl_pyro_get_nchannels(const struct device *dev)
+static inline int z_impl_recovery_get_nchannels(const struct device *dev)
 {
-__ASSERT_NO_MSG(DEVICE_API_IS(pyro, dev));
+__ASSERT_NO_MSG(DEVICE_API_IS(recovery, dev));
 
-return DEVICE_API_GET(pyro, dev)->get_nchannels(dev);
+return DEVICE_API_GET(recovery, dev)->get_nchannels(dev);
 }
 
-#include <zephyr/syscalls/pyro.h>
+#include <zephyr/syscalls/recovery.h>
 
 /** @} */
 

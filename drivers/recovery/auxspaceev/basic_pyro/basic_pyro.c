@@ -24,7 +24,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/drivers/sensor.h>
 
-#include <aurora/drivers/pyro.h>
+#include <aurora/drivers/recovery.h>
 #include "basic_pyro.h"
 
 #define LOG_LEVEL CONFIG_PYRO_LOG_LEVEL
@@ -424,7 +424,7 @@ static int auxspaceev_basic_pyro_get_nchannels(const struct device *dev)
 	return config->n_channels;
 }
 
-static DEVICE_API(pyro, pyro_api_funcs) = {
+static DEVICE_API(recovery, recovery_api_funcs) = {
 	.arm = auxspaceev_basic_pyro_arm_channel,
 	.disarm = auxspaceev_basic_pyro_disarm_channel,
 	.secure = auxspaceev_basic_pyro_secure_channel,
@@ -543,14 +543,14 @@ static DEVICE_API(pyro, pyro_api_funcs) = {
 	static struct pyro_data pyro_data_##inst;			\
 	static const struct pyro_config pyro_config_##inst =		\
 		PYRO_CONFIG(inst);					\
-	PYRO_DEVICE_DT_INST_DEFINE(inst,				\
+	RECOVERY_DEVICE_DT_INST_DEFINE(inst,				\
 				   auxspaceev_basic_pyro_init,		\
 				   NULL,				\
 				   &pyro_data_##inst,			\
 				   &pyro_config_##inst,			\
 				   POST_KERNEL,				\
-				   CONFIG_PYRO_INIT_PRIORITY,		\
-				   &pyro_api_funcs)
+				   CONFIG_RECOVERY_INIT_PRIORITY,		\
+				   &recovery_api_funcs)
 
 /* Create the struct device for every status "okay" node in the devicetree. */
 DT_INST_FOREACH_STATUS_OKAY(BASIC_PYRO_DEFINE)

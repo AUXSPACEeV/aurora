@@ -241,7 +241,7 @@ int data_logger_init(struct data_logger *logger, const char *filename,
  * Latched once by the flight-log-disk SYS_INIT bring-up (see
  * flight_log_disk_auto_format.c).
  * Consumed by the flight state machine as an arming precondition:
- * the vehicle must not arm and therefore must not fly or fire pyros,
+ * the vehicle must not arm and therefore must not fly or fire recovery devices,
  * if it cannot record the flight.
  * Only defined when @c CONFIG_DATA_LOGGER_DISK_AUTO_MKFS is enabled.
  *

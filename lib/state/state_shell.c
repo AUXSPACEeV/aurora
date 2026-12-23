@@ -165,7 +165,7 @@ static int cmd_transition(const struct shell *sh, size_t argc, char **argv)
 
 	 if (target != SM_IDLE) {
 		shell_warn(sh, "Only transitions to IDLE are safe.");
-		shell_warn(sh, "State transitioning can result in pyro charges firing. Continue? (y/n)");
+		shell_warn(sh, "State transitioning can result in recovery charges firing. Continue? (y/n)");
 
 		// Unblock the shell
 		shell_set_bypass(sh, transition_bypass_cb, NULL);
