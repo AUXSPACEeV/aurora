@@ -71,6 +71,10 @@ Upload the `zephyr.signed.bin` of a sysbuild build (`west build --sysbuild`).
 
 ## How an update goes
 
+```{image} /img/update_slot_timeline.drawio.svg
+:alt: slots during an update
+```
+
 1. `upload` writes slot 1; the running firmware keeps flying the sensors.
 2. `test` sets the pending flag. From now on the vehicle does not arm.
 3. `reset`: the board closes its logs and reboots; MCUboot swaps the slots,
