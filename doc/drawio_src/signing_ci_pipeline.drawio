@@ -1,0 +1,78 @@
+<mxfile host="Electron">
+  <diagram id="signing_ci_pipeline" name="Page-1">
+    <mxGraphModel dx="2038" dy="856" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-34" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=#666666;fillColor=#f5f5f5;align=center;verticalAlign=top;rounded=0;fontColor=#333333;strokeWidth=2;" value="&lt;font style=&quot;font-size: 20px;&quot;&gt;&lt;b&gt;Job Fails&lt;/b&gt;&lt;/font&gt;" vertex="1">
+          <mxGeometry height="150" width="120" x="430" y="490" as="geometry" />
+        </mxCell>
+        <mxCell id="life" parent="1" style="text;html=1;align=center;verticalAlign=middle;fontStyle=1;fontColor=#82B366;fontSize=16;" value="Keyfile Lifetime" vertex="1">
+          <mxGeometry height="30" width="140" x="430" y="330" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-18" parent="1" style="shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.6565583881578947;arrowSize=0.2630208333333333;align=left;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=2;" value="&amp;nbsp; MCUBoot signing key" vertex="1">
+          <mxGeometry height="76" width="150" x="280" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-19" parent="1" style="shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.6565583881578947;arrowSize=0.2630208333333333;align=left;fillColor=#f5f5f5;strokeColor=#666666;fontColor=#333333;strokeWidth=2;" value="&lt;b&gt;&amp;nbsp; &amp;nbsp;Preceeding Jobs&lt;/b&gt;&lt;div&gt;&lt;span style=&quot;background-color: transparent; color: light-dark(rgb(51, 51, 51), rgb(193, 193, 193));&quot;&gt;&lt;b&gt;&amp;nbsp;&lt;/b&gt;&lt;/span&gt;&lt;i style=&quot;background-color: transparent; color: light-dark(rgb(51, 51, 51), rgb(193, 193, 193));&quot;&gt;(Checkout, Setup, ...)&lt;/i&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="76" width="160" x="120" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-21" parent="1" style="shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.6565583881578947;arrowSize=0.2630208333333333;align=left;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;" value="&amp;nbsp; &amp;nbsp; &amp;nbsp; Build and sign" vertex="1">
+          <mxGeometry height="76" width="150" x="430" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-23" parent="1" style="shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.6565583881578947;arrowSize=0.2630208333333333;align=left;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;" value="&amp;nbsp;Verify image signatures" vertex="1">
+          <mxGeometry height="76" width="150" x="580" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-24" parent="1" style="shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.6565583881578947;arrowSize=0.2630208333333333;align=left;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=2;" value="&amp;nbsp;Remove signing key" vertex="1">
+          <mxGeometry height="76" width="150" x="730" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-25" parent="1" style="shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.6565583881578947;arrowSize=0.2630208333333333;align=left;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;" value="&amp;nbsp; &amp;nbsp; &amp;nbsp;Upload Artifacts" vertex="1">
+          <mxGeometry height="76" width="150" x="880" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-31" parent="1" style="verticalLabelPosition=bottom;verticalAlign=top;html=1;shape=mxgraph.basic.no_symbol;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=2;" value="" vertex="1">
+          <mxGeometry height="100" width="100" x="440" y="530" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-32" edge="1" parent="1" source="A6jCsi4Bwn4kY1VyPive-18" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0;entryY=0.5;entryDx=0;entryDy=0;exitX=0;exitY=0;exitDx=55.2734375;exitDy=62.94921875;exitPerimeter=0;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=3;" target="A6jCsi4Bwn4kY1VyPive-34">
+          <mxGeometry relative="1" x="-0.4002" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-36" connectable="0" parent="A6jCsi4Bwn4kY1VyPive-32" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];labelBackgroundColor=none;" value="&lt;font color=&quot;#b85450&quot;&gt;&lt;span style=&quot;font-size: 16px;&quot;&gt;&lt;b&gt;missing /&lt;br&gt;invalid&lt;/b&gt;&lt;/span&gt;&lt;/font&gt;" vertex="1">
+          <mxGeometry relative="1" x="0.3758" y="1" as="geometry">
+            <mxPoint x="15" y="-34" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-33" edge="1" parent="1" source="A6jCsi4Bwn4kY1VyPive-23" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=1;entryY=0.5;entryDx=0;entryDy=0;exitX=0.469;exitY=0.826;exitDx=0;exitDy=0;exitPerimeter=0;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=3;" target="A6jCsi4Bwn4kY1VyPive-34">
+          <mxGeometry relative="1" x="-0.4921" as="geometry">
+            <Array as="points">
+              <mxPoint x="650.4" y="565" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-35" connectable="0" parent="A6jCsi4Bwn4kY1VyPive-33" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];labelBackgroundColor=none;fontColor=#B85450;fontStyle=1;fontSize=16;" value="wrong key /&lt;br&gt;no image" vertex="1">
+          <mxGeometry relative="1" x="-0.4881" y="1" as="geometry">
+            <mxPoint x="-51" y="23" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-38" parent="1" style="shape=zigzag;html=1;fillColor=none;strokeColor=#82B366;strokeWidth=2;" value="" vertex="1">
+          <mxGeometry height="20" width="440" x="280" y="360" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-39" parent="1" style="shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.6565583881578947;arrowSize=0.2630208333333333;align=left;fillColor=#f5f5f5;strokeColor=#666666;fontColor=#333333;strokeWidth=2;" value="&amp;nbsp; &amp;nbsp; &amp;nbsp; &amp;nbsp; &amp;nbsp; Post Jobs" vertex="1">
+          <mxGeometry height="76" width="160" x="1030" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-40" parent="1" style="shape=umlFrame;whiteSpace=wrap;html=1;pointerEvents=0;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;width=160;height=40;align=left;" value="&lt;b&gt;&amp;nbsp;Auxspace e.V. - AURORA&lt;/b&gt;&lt;div&gt;&amp;nbsp;CI Pipeline: Image Signing&lt;/div&gt;" vertex="1">
+          <mxGeometry height="360" width="1110" x="100" y="300" as="geometry" />
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-41" edge="1" parent="1" style="endArrow=none;html=1;rounded=0;strokeWidth=2;fillColor=#d5e8d4;strokeColor=#82b366;" value="">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="280" y="335" as="sourcePoint" />
+            <mxPoint x="280" y="405" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="A6jCsi4Bwn4kY1VyPive-42" edge="1" parent="1" style="endArrow=none;html=1;rounded=0;strokeWidth=2;fillColor=#d5e8d4;strokeColor=#82b366;" value="">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="720" y="335" as="sourcePoint" />
+            <mxPoint x="720" y="405" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

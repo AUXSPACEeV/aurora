@@ -9,13 +9,25 @@ see {ref}`Image signing <signing-keys>` in the getting started guide.
 
 Sysbuild builds MCUboot and the application with the same key. MCUboot gets the
 public key built in, and `imgtool` signs the application, which gives
-`zephyr.signed.bin`. MCUboot only boots images with a valid signature. This
-includes images uploaded over SMP with [`aurora_update.py`](tools/aurora_update.md).
+`zephyr.signed.bin`. MCUboot checks the signature before it installs an update
+(for example over SMP with [`aurora_update.py`](tools/aurora_update.md)) and
+again on every boot. It only boots images with a valid signature.
+
+```{image} /img/signing_flow.drawio.svg
+:alt: signing flow
+```
 
 | Option                                 | Meaning                                |
 | -------------------------------------- | -------------------------------------- |
 | `SB_CONFIG_BOOT_SIGNATURE_TYPE_*`      | Algorithm. Set per board in its `Kconfig.sysbuild`, `ECDSA_P256` for all boards with MCUboot. |
 | `SB_CONFIG_BOOT_SIGNATURE_KEY_FILE`    | Private key (PEM). Defaults to MCUboot's sample key. |
+| `CONFIG_BOOT_VALIDATE_SLOT0`           | MCUboot option: check the signature on every boot. Set in `sensor_board/sysbuild/mcuboot.conf`. |
+
+What MCUboot does after a reset, on boards with two slots:
+
+```{image} /img/signing_boot_decision.drawio.svg
+:alt: boot decision
+```
 
 Boards without MCUboot (for example the RP2350 RISC-V build) are not signed.
 
@@ -25,12 +37,20 @@ key leaks, anyone can build firmware that your boards accept. MCUboot's sample
 key is public, which is why the build warns when it is used
 (`cmake/aurora_signing_check.cmake`).
 
+```{note}
+- **Older boards:** a board with a bootloader from before image signing still
+  accepts any image. Flash the bootloader and the application once over USB.
+- **USB access:** signing does not protect against someone who can flash the
+  board over USB, because they can replace MCUboot itself.
+```
+
 ## Which key is used where
 
 | Build                           | Key                                                |
 | ------------------------------- | -------------------------------------------------- |
 | local `west build`              | MCUboot sample key, or your key with `-D`          |
 | CI, `build.yml`, `abby.yml`     | development key from the secret `MCUBOOT_DEV_SIGNING_KEY` |
+| CI, pull requests from forks    | MCUboot sample key                                 |
 | CI, `release.yml` (`v*` tags)   | production key from the secret `MCUBOOT_REL_SIGNING_KEY` |
 
 Use different keys for development and production. Boards that fly are flashed
@@ -67,6 +87,10 @@ encoded (`base64 -w0 my-key.pem`):
 | `build.yml`, `abby.yml`   | `MCUBOOT_DEV_SIGNING_KEY` | repository secret              |
 | `release.yml` (`v*` tags) | `MCUBOOT_REL_SIGNING_KEY`     | repository secret, production key |
 
+```{image} /img/signing_ci_pipeline.drawio.svg
+:alt: signing in CI
+```
+
 Both workflows use two shared actions:
 
 - [`mcuboot-signing-key`](https://github.com/AUXSPACEeV/aurora/tree/main/.github/actions/mcuboot-signing-key)
@@ -83,10 +107,10 @@ Both workflows use two shared actions:
   verification. Both workflows delete it right after that, also when the build
   or the verification fails, so the later steps (tests, artifacts, upload) never
   see it. The key is not part of any artifact.
-- **Missing key:** both workflows abort if the secret is empty, so CI never
-  signs with the sample key. This includes pull requests from forks, because
-  they cannot read secrets. The maintainers have to build such changes on a
-  branch of the repository.
+- **Missing key:** the workflows abort if the secret is empty. Only builds of
+  forks, which cannot read secrets, use MCUboot's sample key instead and print a
+  warning. Do not flash their images on flight hardware. Releases never use the
+  sample key.
 - **Protection:** a repository secret can be read by every workflow run in the
   repository, not only by release runs. Admins can restrict this later with a
   GitHub environment (required reviewers, tags only): add `environment:` to the
