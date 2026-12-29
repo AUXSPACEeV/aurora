@@ -96,6 +96,23 @@ So:
   the file in `build/`, and logs written with the old firmware can no
   longer be decoded.
 
+### Released firmware and CI builds
+
+For firmware that was not built locally, the database comes with the
+binaries:
+
+- **Releases:** `<board>.tar.xz` contains `<board>.log_dictionary.json`, e.g.
+  `micrometer_v2.log_dictionary.json` in `micrometer_v2.tar.xz`.
+- **CI builds:** the `twister-artifacts-*` artifact of the CI workflow
+  contains a `log_dictionary.json` next to each `zephyr.elf`. GitHub deletes
+  these artifacts after a while, so save the database if you keep using the
+  firmware.
+
+Only boards with dictionary logging have the file. Use the database from the
+same archive as the flashed binary: a local build of the same tag may differ.
+For native_sim, the database in both places is already the correct one, made
+from `zephyr.exe`.
+
 ## Partial files
 
 The format has no sync markers. The parser starts at the first byte and
