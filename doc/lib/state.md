@@ -266,7 +266,7 @@ continue the flight log. The same is true for any other reset in flight.
 ```
 
 This is a deliberate decision. A reset loses the ground reference, the filter,
-the timers and the armed pyro channels. Acting on wrong values could fire a
+the timers and the armed recovery channels. Acting on wrong values could fire a
 charge at the wrong altitude, or next to people after a landing that was not
 detected. On a low flight, there would also be hardly any time left after the
 reset.
@@ -276,7 +276,7 @@ test the boards accordingly, and do not count on the watchdog to save a flight.
 
 - The landed song is not played after such a reset, and a reset in `LANDED`
   stops it.
-- The pyro outputs are off in `IDLE`, but **a capacitor can still be charged
+- The recovery outputs are off in `IDLE`, but **a capacitor can still be charged
   and a charge may not have fired**. Treat the rocket as live.
 - `IDLE` does not mean that the board stays disarmed. With AUX-Core and
   `sensor_board_v2`, it can enter `ARMED` again as soon as it is upright and
@@ -286,8 +286,8 @@ test the boards accordingly, and do not count on the watchdog to save a flight.
 ```{warning}
 **A liftoff only counts once `BOOST` has been detected.** A watchdog reset
 between the real liftoff and `BOOST` restores `ARMED` **in the air** and arms
-the pyro channels. Altitude then starts near 0 m, so the liftoff may never be
-detected, and **the rocket can land with armed pyros**.
+the recovery channels. Altitude then starts near 0 m, so the liftoff may never be
+detected, and **the rocket can land with armed recovery**.
 ```
 
 ### How it works
@@ -300,8 +300,8 @@ and therefore the one place the record cannot drift out of sync.
 
 The states in flight are saved too, even though they are never restored.
 Otherwise, the record would still say `ARMED`, and a reset in flight would arm
-the pyros in the air. `ERROR` is saved as `IDLE`: an error in `ARMED` disarms
-the pyros, and a reset must not arm them again while someone may be on the way
+the recovery in the air. `ERROR` is saved as `IDLE`: an error in `ARMED` disarms
+the recovery, and a reset must not arm them again while someone may be on the way
 to the rocket.
 
 ### Why not flash
@@ -422,7 +422,7 @@ Valid state names for `transition` are `IDLE`, `ARMED`, `BOOST`,
 `state_machine transition` **really enters the requested state**. It skips all
 flight checks and does not reset the machine or start the timers of the new
 state. The application then reacts as it would in flight. On a board with
-pyros, `ARMED` arms the channels, while `APOGEE`, `MAIN` and `REDUNDANT`
+recovery, `ARMED` arms the channels, while `APOGEE`, `MAIN` and `REDUNDANT`
 trigger them. A channel that is already armed **will fire**.
 
 Never use this command with igniters connected, or in flight. Reboot the board

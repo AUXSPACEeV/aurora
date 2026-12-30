@@ -6,8 +6,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef __AURORA_DRIVERS_PYRO_H__
-#define __AURORA_DRIVERS_PYRO_H__
+#ifndef __AURORA_DRIVERS_RECOVERY_H__
+#define __AURORA_DRIVERS_RECOVERY_H__
 
 #include "zephyr/toolchain.h"
 #include <zephyr/types.h>
@@ -16,24 +16,24 @@
 #include <zephyr/drivers/gpio.h>
 
 /**
- * @defgroup drivers_pyro Pyro drivers
+ * @defgroup drivers_recovery Recovery drivers
  * @ingroup drivers
  * @{
  *
- * @brief Driver class for rocketry pyro ignition.
+ * @brief Driver class for rocketry recovery.
  *
- * This driver class provides functions to assert multiple pyro channels,
- * arm and disarm pyro modules and (optionally) read pyro success states.
+ * This driver class provides functions to assert multiple recovery channels,
+ * arm and disarm recovery modules and (optionally) read recovery success states.
  */
 
 /**
- * @defgroup drivers_pyro_ops Pyro driver operations
+ * @defgroup drivers_recovery_ops Recovery driver operations
  * @{
  *
- * @brief Operations of the pyro driver class.
+ * @brief Operations of the recovery driver class.
  */
 
-/** @brief Pyro driver class operations. */
+/** @brief Recovery driver class operations. */
 __subsystem struct recovery_driver_api {
 	int (*arm)(const struct device *dev, uint32_t channel);          /**< Arm channel. */
 	int (*disarm)(const struct device *dev, uint32_t channel);       /**< Disarm channel. */
@@ -46,9 +46,9 @@ __subsystem struct recovery_driver_api {
 };
 
 /**
- * @brief Like DEVICE_DT_DEFINE() with pyro specifics.
+ * @brief Like DEVICE_DT_DEFINE() with recovery specifics.
  *
- * @details Defines a device which implements the pyro API.
+ * @details Defines a device which implements the recovery API.
  *
  * @param node_id The devicetree node identifier.
  *
@@ -78,21 +78,21 @@ __subsystem struct recovery_driver_api {
 			 api_ptr, __VA_ARGS__);
 
 /**
- * @brief Like PYRO_DEVICE_DT_DEFINE() for an instance of a DT_DRV_COMPAT
+ * @brief Like RECOVERY_DEVICE_DT_DEFINE() for an instance of a DT_DRV_COMPAT
  * compatible
  *
  * @param inst instance number. This is replaced by
- * <tt>DT_DRV_COMPAT(inst)</tt> in the call to PYRO_DEVICE_DT_DEFINE().
+ * <tt>DT_DRV_COMPAT(inst)</tt> in the call to RECOVERY_DEVICE_DT_DEFINE().
  *
- * @param ... other parameters as expected by PYRO_DEVICE_DT_DEFINE().
+ * @param ... other parameters as expected by RECOVERY_DEVICE_DT_DEFINE().
  */
 #define RECOVERY_DEVICE_DT_INST_DEFINE(inst, ...)				\
 	RECOVERY_DEVICE_DT_DEFINE(DT_DRV_INST(inst), __VA_ARGS__)
 
 /**
- * @brief Arm a pyro channel.
+ * @brief Arm a recovery channel.
  *
- * @param dev Pyro device instance.
+ * @param dev Recovery device instance.
  * @param channel Number of the channel to arm.
  *
  * @retval 0 if successful.
@@ -108,9 +108,9 @@ return DEVICE_API_GET(recovery, dev)->arm(dev, channel);
 }
 
 /**
- * @brief Disarm a pyro channel.
+ * @brief Disarm a recovery channel.
  *
- * @param dev Pyro device instance.
+ * @param dev Recovery device instance.
  * @param channel Number of the channel to disarm.
  *
  * @retval 0 if successful.
@@ -126,9 +126,9 @@ return DEVICE_API_GET(recovery, dev)->disarm(dev, channel);
 }
 
 /**
- * @brief Secure a pyro channel.
+ * @brief Secure a recovery channel.
  *
- * @param dev Pyro device instance.
+ * @param dev Recovery device instance.
  * @param channel Number of the channel to secure.
  *
  * @retval 0 if successful.
@@ -144,9 +144,9 @@ return DEVICE_API_GET(recovery, dev)->disarm(dev, channel);
  }
 
 /**
- * @brief Trigger a pyro channel.
+ * @brief Trigger a recovery channel.
  *
- * @param dev Pyro device instance.
+ * @param dev Recovery device instance.
  * @param channel Number of the channel to trigger.
  *
  * @retval 0 if successful.
@@ -164,9 +164,9 @@ return DEVICE_API_GET(recovery, dev)->trigger(dev, channel);
 }
 
 /**
- * @brief Charge a pyro channel's capacitor.
+ * @brief Charge a recovery channel's capacitor.
  *
- * @param dev Pyro device instance.
+ * @param dev Recovery device instance.
  * @param channel Number of the channel to charge.
  *
  * @retval 0 if successful.
@@ -184,9 +184,9 @@ return DEVICE_API_GET(recovery, dev)->charge(dev, channel);
 }
 
 /**
- * @brief Read a pyro channel's "health".
+ * @brief Read a recovery channel's "health".
  *
- * @param dev Pyro device instance.
+ * @param dev Recovery device instance.
  * @param channel Number of the channel to read the "sense".
  * @param[out] val Read value.
  *
@@ -206,9 +206,9 @@ return DEVICE_API_GET(recovery, dev)->sense(dev, channel, val);
 }
 
 /**
- * @brief Read a pyro channel's capacitor charge.
+ * @brief Read a recovery channel's capacitor charge.
  *
- * @param dev Pyro device instance.
+ * @param dev Recovery device instance.
  * @param channel Number of the channel to read the capacitor voltage of.
  * @param[out] val Read value.
  *
@@ -228,9 +228,9 @@ return DEVICE_API_GET(recovery, dev)->read_cap(dev, channel, val);
 }
 
 /**
- * @brief Get the number of pyro channels on this module.
+ * @brief Get the number of recovery channels on this module.
  *
- * @param dev Pyro device instance.
+ * @param dev Recovery device instance.
  *
  * @return Number of channels on success.
  * @retval -errno Negative errno code on failure.
@@ -250,4 +250,4 @@ return DEVICE_API_GET(recovery, dev)->get_nchannels(dev);
 
 /** @} */
 
-#endif /* __AURORA_DRIVERS_PYRO_H__*/
+#endif /* __AURORA_DRIVERS_RECOVERY_H__*/

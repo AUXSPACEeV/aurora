@@ -11,7 +11,7 @@
 		/* Auxspace specific */
 		auxspace,imu = &lsm6dso320;
 		auxspace,mmc = &mmc0;
-		auxspace,pyro = &pyro0;
+		auxspace,recovery = &pyro0;
 		auxspace,ffs = &ffs0;
 		auxspace,buzzer = &buzzer0;
 		auxspace,led = &pwmleds;

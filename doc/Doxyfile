@@ -2336,7 +2336,7 @@ PREDEFINED             = __aligned(x)= \
                          CONFIG_SIMPLE_STATE \
                          CONFIG_IMU \
                          CONFIG_BARO \
-                         CONFIG_PYRO \
+                         CONFIG_RECOVERY \
                          CONFIG_AURORA_STATE_MACHINE \
                          CONFIG_FILTER \
                          CONFIG_DATA_LOGGER_BIN_BUF_ALIGN

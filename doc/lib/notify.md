@@ -53,9 +53,9 @@ node in lockstep (same pattern on all LEDs). Brightness is 100%
 | Boot | Solid ON for 500 ms, then OFF | System powered up and notification stack initialised. The LED then **stays off** until the next event in this table. The initial `IDLE` state is not signalled. |
 | Calibration started | *(not handled)* | The LED backend does not implement `on_calibration_start`; the LED does not change. Use the buzzer cue. |
 | Calibration complete | Single 50 ms flash, then OFF | IMU calibration finished, rocket ready to arm. This also ends an ongoing `IDLE` blink, so the LED **stays off** until the next event. |
-| State → `IDLE` | Blink 50 ms ON / 450 ms OFF (short pulse, ~2 Hz) | The machine **returned** to `IDLE` from another state, e.g. after disarming. The blink ends when calibration completes. The pyro channels are disarmed, but **their capacitors can still be charged**. |
-| State → `ARMED` | Blink 200 ms ON / 200 ms OFF (even, ~2.5 Hz) | Calibrated and awaiting launch detection. **Pyros live.** |
-| State → `LANDED` | Blink 400 ms ON / 100 ms OFF (long pulse, ~2 Hz) | Flight complete, rocket on ground. **This does not mean that the rocket is safe:** the pyro channels are not disarmed in this state. |
+| State → `IDLE` | Blink 50 ms ON / 450 ms OFF (short pulse, ~2 Hz) | The machine **returned** to `IDLE` from another state, e.g. after disarming. The blink ends when calibration completes. The recovery channels are disarmed, but **their capacitors can still be charged**. |
+| State → `ARMED` | Blink 200 ms ON / 200 ms OFF (even, ~2.5 Hz) | Calibrated and awaiting launch detection. **Recovery is live.** |
+| State → `LANDED` | Blink 400 ms ON / 100 ms OFF (long pulse, ~2 Hz) | Flight complete, rocket on ground. **This does not mean that the rocket is safe:** the recovery channels are not disarmed in this state. |
 | State → `ERROR` or error event | Solid ON | `sensor_board` holds this state if the flight log is offline. After an apogee or redundant timeout, it returns to `IDLE` right away, so the LED changes to the `IDLE` blink. |
 | Any other state transition | All LEDs OFF | In-flight states (`BOOST`, `BURNOUT`, `APOGEE`, `MAIN`, `REDUNDANT`) are silent on the LED to save power and avoid optical noise during flight. |
 | Powerfail (loss) | All LEDs OFF; subsequent state/error events suppressed | Power dropped below threshold; backend is muted until recovery to conserve the backup rail. |
@@ -85,8 +85,8 @@ pattern.
 | Boot | 4000 Hz tone for 500 ms | System powered up. |
 | Calibration started | Two 1000 Hz beeps of 100 ms, separated by a 100 ms gap | The stationary IMU calibration window has begun accumulating (during `IDLE`). Same pitch as the "Calibration complete" tone below so both read as "calibration" by ear, with the rhythm distinguishing them (two short = started, one long = done); deliberately low against the 4000 Hz boot jingle that precedes it in the normal power-on flow. Fires once per calibration cycle — the window restarts the attitude tracker performs on motion are silent. |
 | Calibration complete | 1000 Hz tone for 500 ms | IMU calibration finished (runs in the background during `IDLE`), rocket ready to arm. When arming is requested and calibration is already done, this is immediately followed by the `ARMED` beep below. |
-| State → `IDLE` | 500 Hz tone for 50 ms (low, short chirp) | Returned to `IDLE` and disarmed. Pyro capacitors can still be charged. |
-| State → `ARMED` | 2000 Hz tone for 200 ms (mid, clear beep — higher/longer than the "Calibration complete" tone above so the two are distinguishable by ear) | Calibrated. **Pyros live.** |
+| State → `IDLE` | 500 Hz tone for 50 ms (low, short chirp) | Returned to `IDLE` and disarmed. Recovery capacitors can still be charged. |
+| State → `ARMED` | 2000 Hz tone for 200 ms (mid, clear beep — higher/longer than the "Calibration complete" tone above so the two are distinguishable by ear) | Calibrated. **Recovery is live.** |
 | State → `APOGEE` | 3000 Hz tone for 300 ms (high, longer beep) | Apogee detected, drogue event triggered. |
 | State → `MAIN` | 2500 Hz tone for 300 ms (mid-high, longer beep) | Main parachute deployment event. |
 | State → `REDUNDANT` | Two 2500 Hz beeps of 150 ms, separated by a 100 ms gap | Redundant (backup) parachute deployment event. The double beep distinguishes the fallback path from the nominal `MAIN` event. |

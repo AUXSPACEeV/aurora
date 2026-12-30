@@ -45,12 +45,12 @@
 #if defined(CONFIG_RECOVERY)
 #include <aurora/drivers/recovery.h>
 /* Build-time dependency: the state machine fires a recovery device selected via the
- * 'auxspace,pyro' chosen node. */
-#if !DT_HAS_CHOSEN(auxspace_pyro)
-#error "CONFIG_RECOVERY requires DT chosen 'auxspace,pyro' to point at a recovery device node."
+ * 'auxspace,recovery' chosen node. */
+#if !DT_HAS_CHOSEN(auxspace_recovery)
+#error "CONFIG_RECOVERY requires DT chosen 'auxspace,recovery' to point at a recovery device node."
 #endif
-BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_CHOSEN(auxspace_pyro), okay),
-	     "the 'auxspace,pyro' chosen node must have status \"okay\"");
+BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_CHOSEN(auxspace_recovery), okay),
+	     "the 'auxspace,recovery' chosen node must have status \"okay\"");
 #endif /* CONFIG_RECOVERY */
 
 #if defined (CONFIG_HACCEL)
@@ -641,7 +641,7 @@ void state_machine_task(void *, void *, void *)
 #endif /* CONFIG_IMU */
 
 #if defined(CONFIG_RECOVERY)
-	const struct device *recovery0 = DEVICE_DT_GET(DT_CHOSEN(auxspace_pyro));
+	const struct device *recovery0 = DEVICE_DT_GET(DT_CHOSEN(auxspace_recovery));
 	enum sm_state recovery_state = SM_IDLE;
 
 	while (!device_is_ready(recovery0)) {
